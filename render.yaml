@@ -1,0 +1,17 @@
+# ARENA X game server — Render Blueprint (single web service)
+# In Render: New -> Blueprint -> pick this repo. Free web services spin down after
+# ~15 min idle; the first request (game client wake / GitHub Actions health-check)
+# wakes the instance in ~50s. For a 24/7 competitive server, raise this service to a
+# paid always-on plan in the dashboard — no code changes needed.
+services:
+  - type: web
+    name: arena-x-game
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # PORT is provided by Render automatically; the server binds 0.0.0.0:$PORT.

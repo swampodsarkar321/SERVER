@@ -1,0 +1,23 @@
+{
+  "name": "arena-x-game-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ARENA X authoritative multiplayer game server (Colyseus) — SRS / Sairah Labs",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test:online": "tsx tests/online-smoke.ts"
+  },
+  "dependencies": {
+    "@colyseus/ws-transport": "^0.16.5",
+    "colyseus": "^0.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "colyseus.js": "^0.16.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

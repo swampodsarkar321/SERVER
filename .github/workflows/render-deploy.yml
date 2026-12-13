@@ -1,0 +1,33 @@
+name: Deploy to Render
+
+# Triggers Render auto-deploy via the service deploy hook. Configure repo secret:
+#   RENDER_GAME_DEPLOY_HOOK  (arena-x-game service deploy hook URL)
+# Without a hook configured this workflow warns and skips — Render's own
+# Git integration (if enabled on the service) deploys on push automatically.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'render.yaml'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger game server deploy
+        env:
+          HOOK: ${{ secrets.RENDER_GAME_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "::warning::RENDER_GAME_DEPLOY_HOOK secret not set — skipping deploy trigger"; exit 0; fi
+          curl --fail -X POST "$HOOK"
+          echo "arena-x-game deploy triggered"
+      - name: Health-check after deploy
+        env:
+          GAME_HEALTH_URL: ${{ vars.GAME_HEALTH_URL }}
+        run: |
+          sleep 20
+          curl --fail --silent --show-error --retry 5 --retry-delay 15 --retry-connrefused --max-time 75 "${GAME_HEALTH_URL:-https://arena-x-game.onrender.com/health}" || echo "::warning::game server not healthy yet after deploy"
