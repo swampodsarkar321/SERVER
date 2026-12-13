@@ -298,7 +298,6 @@ export class MenuApp {
       <nav class="valo-topnav shell-topnav" id="topnav"></nav>
       <div class="body">
         <main class="maincol" id="maincol"></main>
-        <aside class="sidecol" id="sidecol"></aside>
       </div>`;
     this.root.appendChild(screen);
     this.renderTopStatus();
@@ -444,6 +443,7 @@ export class MenuApp {
             <div class="valo-partyrow" style="margin-top:14px"><span>PARTY CODE</span><b>1V1-GEM</b></div>
             <div class="valo-partyrow"><span>PARTY</span><b>${this.queueMode === 'ranked' ? 'REAL PLAYERS ONLY' : this.queueMode === 'classic' ? 'CPU OPPONENT' : 'SOLO'}</b></div>
             <div class="valo-partyrow"><span>RANK CHANGE</span><b>${this.queueMode === 'ranked' ? 'RR +/−' : 'NONE'}</b></div>
+          <div class="valo-partyrow"><span>LIVE EVENTS</span><b id="lobby-events">—</b></div>
           </div>
           <div class="valo-cards2">
             <div class="valo-slot-empty"><span>+</span></div>
@@ -503,6 +503,10 @@ export class MenuApp {
       if (mode === 'custom') this.showCustomSetup();
       else this.launchGame(mode as MatchMode);
     }));
+    void fbListEvents().then((events) => {
+      const el = main.querySelector('#lobby-events') as HTMLElement | null;
+      if (el) el.textContent = events.length ? events.map((e) => e.title).join(' · ') : 'NONE';
+    }).catch(() => undefined);
     const chatInput = main.querySelector('#valo-chat-input') as HTMLInputElement | null;
     chatInput?.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
