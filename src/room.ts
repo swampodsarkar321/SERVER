@@ -76,6 +76,7 @@ export class XCoreRoom extends Room {
   private barriers: BarrierEnt[] = [];
   private pucks: PuckEnt[] = [];
   private sensorCooldown = new Map<string, number>();
+  private spectators = new Set<string>();
   private started = false;
   private createOptions: { allowPartialStart?: boolean; ranked?: boolean; map?: string } = {};
   /** Ranked queue (1v1): both real players must connect — bots never fill ranked. */
@@ -98,7 +99,8 @@ export class XCoreRoom extends Room {
     this.gemMode = options.gem === true;
     this.gemX = this.bundle.gemPos.x;
     this.gemZ = this.bundle.gemPos.z;
-    this.maxClients = this.queueNeeded;
+    // Player slots + headroom for drone spectators (Colyseus counts every client).
+    this.maxClients = this.queueNeeded + 4;
     this.match = createXCoreState(options.roundsToWin ?? 7, options.maxRounds ?? 13);
     this.setSimulationInterval((_dtMs: number) => this.tick(), 50); // 20 Hz snapshots, configurable via SNAPSHOT_MS env in index.ts tick divisor
     this.onMessage('input', (client: Client, msg: Record<string, unknown>) => this.onInput(client, msg));
@@ -115,7 +117,17 @@ export class XCoreRoom extends Room {
     console.log(`[xcore] room ${this.roomId} created`);
   }
 
-  onJoin(client: Client, options: { name?: string; primary?: WeaponId; secondary?: WeaponId; operator?: string; placement?: boolean; recoverToken?: string } = {}): void {
+  onJoin(client: Client, options: { name?: string; primary?: WeaponId; secondary?: WeaponId; operator?: string; placement?: boolean; recoverToken?: string; spectator?: boolean } = {}): void {
+    // Drone spectator (official tournament broadcast): view-only, never counted as a player.
+    if (options.spectator === true) {
+      this.spectators.add(client.sessionId);
+      const dispName = sanitizeChat(options.name ?? 'DRONE').slice(0, 24) || 'DRONE';
+      client.send('system', { text: 'Drone spectator connected — view only.' });
+      this.broadcast('system', { text: `${dispName} entered drone view.` });
+      console.log(`[xcore] spectator ${dispName} (${client.sessionId}) joined (drone view)`);
+      this.broadcastSnapshot();
+      return;
+    }
     // ---- Room recovery: same recoverToken + a disconnected slot → rebind the
     // existing player record (side, stats, position) to the new session. This covers
     // reconnects after the Colyseus reconnection window or a server wake-from-sleep,
@@ -182,6 +194,10 @@ export class XCoreRoom extends Room {
   }
 
   async onLeave(client: Client): Promise<void> {
+    if (this.spectators.delete(client.sessionId)) {
+      this.broadcast('system', { text: 'A drone spectator left.' });
+      return;
+    }
     const p = this.players.get(client.sessionId);
     if (p) {
       // Generous window: free-tier hosts spin down, and the first post-wake clock jump
@@ -403,8 +419,9 @@ export class XCoreRoom extends Room {
     this.stepChannels(now);
     this.stepSensors(now);
     // Broadcast whenever anyone is in the room — including the ranked queue
-    // (waiting) phase, otherwise searching clients never see queue/snapshot updates.
-    if (this.players.size > 0) this.broadcastSnapshot();
+    // (waiting) phase and spectator-only rooms, otherwise searching/drone
+    // clients never see queue/snapshot updates.
+    if (this.players.size > 0 || this.spectators.size > 0) this.broadcastSnapshot();
   }
 
   private stepPlayers(dt: number, now: number): void {
