@@ -1,12 +1,16 @@
 {
   "rules": {
     "players": {
+      ".read": true,
+      ".write": true,
       "$usernameKey": {
         ".read": true,
         ".write": true
       }
     },
     "presence": {
+      ".read": true,
+      ".write": true,
       "$usernameKey": {
         ".read": true,
         ".write": true
