@@ -1,0 +1,55 @@
+name: Deploy to Render
+
+# Triggers Render's auto-deploy via deploy hooks. Configure repo secrets:
+#   RENDER_GAME_DEPLOY_HOOK    (arena-x-game service deploy hook URL)
+#   RENDER_API_DEPLOY_HOOK     (arena-x-api service deploy hook URL)
+#   RENDER_CLIENT_DEPLOY_HOOK  (arena-x-client static site deploy hook URL)
+# Without Render's Git integration on the services, run this manually
+# (Actions -> Deploy to Render -> Run workflow) or on every push to main.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/game-server/**'
+      - 'apps/api/**'
+      - 'apps/client/**'
+      - 'packages/**'
+      - 'render.yaml'
+      - '.github/workflows/ci.yml'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger game server deploy
+        env:
+          HOOK: ${{ secrets.RENDER_GAME_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "::warning::RENDER_GAME_DEPLOY_HOOK secret not set — skipping game server deploy"; exit 0; fi
+          curl --fail -X POST "$HOOK"
+          echo "arena-x-game deploy triggered"
+      - name: Trigger API deploy
+        env:
+          HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "::warning::RENDER_API_DEPLOY_HOOK secret not set — skipping API deploy"; exit 0; fi
+          curl --fail -X POST "$HOOK"
+          echo "arena-x-api deploy triggered"
+      - name: Trigger client deploy
+        env:
+          HOOK: ${{ secrets.RENDER_CLIENT_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "::warning::RENDER_CLIENT_DEPLOY_HOOK secret not set — skipping client deploy"; exit 0; fi
+          curl --fail -X POST "$HOOK"
+          echo "arena-x-client deploy triggered"
+      - name: Health-check after deploy
+        shell: bash
+        env:
+          GAME_HEALTH_URL: ${{ vars.GAME_HEALTH_URL }}
+          API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
+        run: |
+          sleep 20
+          curl --fail --silent --show-error --retry 5 --retry-delay 15 --retry-connrefused --max-time 75 "${GAME_HEALTH_URL:-https://arena-x-game.onrender.com/health}" || echo "::warning::game server not healthy yet after deploy"
+          curl --fail --silent --show-error --retry 5 --retry-delay 15 --retry-connrefused --max-time 75 "${API_HEALTH_URL:-https://arena-x-api.onrender.com/health}" || echo "::warning::api not healthy yet after deploy"

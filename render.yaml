@@ -1,0 +1,49 @@
+# ARENA X — Render Blueprint (free-tier friendly)
+# Import this repo in Render: New -> Blueprint, and Render will provision all three
+# services from this file. Free web services spin down after ~15 min idle; the first
+# request (game /health, API /health, or the GitHub Actions health-check) wakes them
+# in ~50s. For a 24/7 competitive server, raise the plan on the two Node services
+# (always-on) — no code changes needed. See docs/DEPLOYMENT.md.
+services:
+  - type: web
+    name: arena-x-game
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev
+    startCommand: npm run start:server
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # PORT is provided by Render automatically; the server binds 0.0.0.0:$PORT.
+
+  - type: web
+    name: arena-x-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm run start:api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_SECRET
+        sync: false   # set a long random value in the Render dashboard
+      - key: ADMIN_TOKEN
+        sync: false   # set a long random value in the Render dashboard
+
+  - type: web
+    name: arena-x-client
+    env: static
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        value: https://arena-x-api.onrender.com
+      - key: VITE_GAME_SERVER_URL
+        value: wss://arena-x-game.onrender.com

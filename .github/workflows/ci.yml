@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Unit validation suite
+        run: npm test
+      - name: Client type-check + production build
+        run: npm run build
+      - name: Game server type-check
+        run: npx tsc --noEmit -p apps/game-server/tsconfig.json
+      - name: API syntax check
+        run: node --check apps/api/src/server.js && node --check apps/api/src/rank.js

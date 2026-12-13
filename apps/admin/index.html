@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ARENA X — Admin Console</title>
+<style>
+  :root{--bg:#0b0d10;--panel:#151a20;--line:#2a3038;--text:#e8ecf1;--dim:#9aa3ad;--orange:#ff7a1a;--blue:#4da3ff;--red:#ff4747}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif;padding:22px}
+  h1{font-size:22px;letter-spacing:3px} h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin:4px 0 18px}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  input{background:#0d1014;border:1px solid var(--line);color:#fff;padding:9px 11px}
+  button{background:#1d232c;border:1px solid #39414c;color:#fff;padding:9px 16px;font-weight:700;letter-spacing:1px;cursor:pointer}
+  button:hover{border-color:var(--orange)}
+  .cards{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+  .card{background:var(--panel);border:1px solid var(--line);padding:14px 18px;min-width:140px}
+  .card .v{font-size:28px;font-weight:700}.card .k{font-size:10px;letter-spacing:2px;color:var(--dim)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);padding:16px}
+  .panel h3{font-size:13px;letter-spacing:2px;margin-bottom:10px;color:var(--dim)}
+  table{width:100%;border-collapse:collapse;font-size:12px;font-family:monospace}
+  td,th{padding:6px 8px;border-bottom:1px solid #222832;text-align:left}
+  .err{background:#331416;border:1px solid #7a2b2b;color:#ffb4b4;padding:10px 12px;margin-bottom:12px;display:none}
+  .mut{color:var(--dim);font-size:12px;line-height:1.6}
+</style>
+</head>
+<body>
+  <h1>ARENA <span>X</span> ADMIN</h1>
+  <p class="sub">SRS / Sairah Labs operations console. Stats come from the API server (<span id="api-base"></span>). Never enter a production admin token on an untrusted network.</p>
+  <div class="bar">
+    <input id="api-url" value="http://localhost:3001" style="width:230px" />
+    <input id="admin-token" type="password" placeholder="ADMIN_TOKEN" style="width:240px" />
+    <button id="load-btn">LOAD STATS</button>
+  </div>
+  <div class="err" id="err"></div>
+  <div class="cards" id="cards"></div>
+  <div class="grid">
+    <div class="panel"><h3>LEADERBOARD TOP 10</h3><div id="lb"><p class="mut">Load stats to populate.</p></div></div>
+    <div class="panel"><h3>RECENT MATCHES</h3><div id="matches"><p class="mut">—</p></div></div>
+    <div class="panel"><h3>PENDING REPORTS</h3><div id="reports"><p class="mut">—</p></div></div>
+    <div class="panel"><h3>OPERATIONS</h3>
+      <p class="mut">Tournament results are verified by the host or an admin through <span style="font-family:monospace">POST /tournaments/:id/report</span> with header <span style="font-family:monospace">x-admin-token</span>. Suspicious-behaviour logs from the game server (invalid inputs, rate violations) print to the game-server console — ship those logs to your platform log aggregator in production.</p>
+    </div>
+  </div>
+<script>
+  const $ = (s) => document.querySelector(s);
+  $('#api-base').textContent = $('#api-url').value;
+  const saved = localStorage.getItem('ax-admin-token') || '';
+  if (saved) $('#admin-token').value = saved;
+  $('#admin-token').addEventListener('change', (e) => localStorage.setItem('ax-admin-token', e.target.value));
+  function esc(s){return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+  async function load(){
+    const base = $('#api-url').value.replace(/\/$/,'');
+    const token = $('#admin-token').value;
+    $('#err').style.display='none';
+    try{
+      const res = await fetch(base + '/admin/stats', { headers:{'x-admin-token':token} });
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok){ $('#err').textContent = data.error || ('HTTP ' + res.status); $('#err').style.display='block'; return; }
+      const card = (v,k)=>`<div class="card"><div class="v">${v}</div><div class="k">${k}</div></div>`;
+      $('#cards').innerHTML = card(data.users,'ACCOUNTS') + card(data.matches,'MATCHES REPORTED') + card(data.tournaments,'TOURNAMENTS') + card(data.clans,'CLANS') + card(data.openReports,'OPEN REPORTS');
+      $('#lb').innerHTML = '<table><tr><th>#</th><th>OPERATOR</th><th>RANK</th><th>RR</th><th>W–L</th></tr>' +
+        data.leaderboardTop.map((u,i)=>`<tr><td>${i+1}</td><td>${esc(u.username)}</td><td>${esc(u.rank)}</td><td>${u.rankRR}</td><td>${u.wins}–${u.losses}</td></tr>`).join('') + '</table>';
+      $('#matches').innerHTML = data.recentMatches.length ? '<table><tr><th>OPERATOR</th><th>MODE</th><th>RESULT</th><th>RR Δ</th></tr>' +
+        data.recentMatches.map(m=>`<tr><td>${esc(m.username)}</td><td>${esc(m.mode)}</td><td>${m.won?'WIN':'LOSS'} ${m.roundsFor}–${m.roundsAgainst}</td><td>${m.rrDelta>=0?'+':''}${m.rrDelta}</td></tr>`).join('') + '</table>' : '<p class="mut">No matches reported yet.</p>';
+      $('#reports').innerHTML = data.reports.length ? '<table><tr><th>REPORTER</th><th>TARGET</th><th>REASON</th><th>STATUS</th></tr>' +
+        data.reports.map(r=>`<tr><td>${esc(r.reporter)}</td><td>${esc(r.target)}</td><td>${esc(r.reason)}</td><td>${esc(r.status)}</td></tr>`).join('') + '</table>' : '<p class="mut">No reports.</p>';
+    }catch(e){
+      $('#err').textContent = 'Could not reach the API at ' + base + ' — is it running (npm run dev:api)?';
+      $('#err').style.display='block';
+    }
+  }
+  $('#load-btn').addEventListener('click', load);
+  load();
+</script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+name: Health Check & Wake
+
+# Pings the deployed game server + API. On Render free tier the first request after
+# spin-down wakes the instance (~50s), so each probe allows a long timeout and the
+# scheduled run doubles as a keep-alive/wake automation. Set repo variables:
+#   GAME_HEALTH_URL  e.g. https://arena-x-game.onrender.com/health
+#   API_HEALTH_URL   e.g. https://arena-x-api.onrender.com/health
+# (defaults below target the render.yaml blueprint service names).
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      game_health_url:
+        description: 'Game server /health URL (blank = repo variable/default)'
+        required: false
+      api_health_url:
+        description: 'API /health URL (blank = repo variable/default)'
+        required: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve URLs
+        shell: bash
+        run: |
+          GAME_URL="${{ inputs.game_health_url }}"
+          GAME_URL="${GAME_URL:-${GAME_HEALTH_URL}}"
+          echo "GAME_HEALTH_URL=${GAME_URL:-https://arena-x-game.onrender.com/health}" >> "$GITHUB_ENV"
+          API_URL="${{ inputs.api_health_url }}"
+          API_URL="${API_URL:-${API_HEALTH_URL}}"
+          echo "API_HEALTH_URL=${API_URL:-https://arena-x-api.onrender.com/health}" >> "$GITHUB_ENV"
+        env:
+          GAME_HEALTH_URL: ${{ vars.GAME_HEALTH_URL }}
+          API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
+
+      - name: Wake + check game server
+        shell: bash
+        run: |
+          set -u
+          echo "Probing $GAME_HEALTH_URL (first hit wakes a sleeping free instance; allow ~60s)…"
+          if curl --fail --silent --show-error --max-time 75 "$GAME_HEALTH_URL"; then
+            echo "game server: OK"
+          else
+            echo "::warning::game server health check failed (still asleep or down) — retrying once"
+            sleep 10
+            curl --fail --silent --show-error --max-time 75 "$GAME_HEALTH_URL" && echo "game server: OK on retry"
+          fi
+
+      - name: Wake + check API
+        shell: bash
+        run: |
+          set -u
+          echo "Probing $API_HEALTH_URL …"
+          if curl --fail --silent --show-error --max-time 75 "$API_HEALTH_URL"; then
+            echo "api: OK"
+          else
+            echo "::warning::api health check failed (still asleep or down) — retrying once"
+            sleep 10
+            curl --fail --silent --show-error --max-time 75 "$API_HEALTH_URL" && echo "api: OK on retry"
+          fi
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## ARENA X health check"
+            echo "- Game server: \`$GAME_HEALTH_URL\`"
+            echo "- API: \`$API_HEALTH_URL\`"
+            echo "- Run: $GITHUB_RUN_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

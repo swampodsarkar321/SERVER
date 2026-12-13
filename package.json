@@ -1,0 +1,32 @@
+{
+  "name": "arena-x",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ARENA X — Tactical Combat. Pure Skill. Global Domination. By SRS / Sairah Labs",
+  "scripts": {
+    "dev": "vite --config vite.config.ts",
+    "dev:client": "vite --config vite.config.ts",
+    "build": "tsc --noEmit -p apps/client/tsconfig.json && vite build --config vite.config.ts",
+    "preview": "vite preview --config vite.config.ts",
+    "typecheck": "tsc --noEmit -p apps/client/tsconfig.json",
+    "dev:server": "tsx watch apps/game-server/src/index.ts",
+    "start:server": "tsx apps/game-server/src/index.ts",
+    "dev:api": "node apps/api/src/server.js",
+    "start:api": "node apps/api/src/server.js",
+    "test": "tsx tests/validate.ts"
+  },
+  "dependencies": {
+    "three": "^0.180.0",
+    "@colyseus/ws-transport": "^0.16.5",
+    "colyseus": "^0.16.0",
+    "colyseus.js": "^0.16.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "tsx": "^4.20.0",
+    "@types/three": "^0.180.0",
+    "@types/node": "^24.0.0"
+  }
+}
