@@ -414,6 +414,16 @@ export class MenuApp {
     const rank = rankForRR(this.profile.rankRR);
     main.innerHTML = `
       <div class="valo-full">
+        <nav class="valo-topnav">
+          <button data-navview="play" class="${this.view === 'play' ? 'on' : ''}"><small>⌂</small>PLAY</button>
+          <button data-navview="operators" class="${this.view === 'operators' ? 'on' : ''}"><small>⬢</small>AGENTS</button>
+          <button data-navview="loadout" class="${this.view === 'loadout' ? 'on' : ''}"><small>⌖</small>LOADOUT</button>
+          <button data-navview="ranked" class="${this.view === 'ranked' ? 'on' : ''}"><small>★</small>RANKED</button>
+          <button data-navview="tournaments" class="${this.view === 'tournaments' ? 'on' : ''}"><small>♛</small>TOURNAMENTS</button>
+          <button data-navview="career" class="${this.view === 'career' ? 'on' : ''}"><small>▤</small>CAREER</button>
+          <button data-navview="store" class="${this.view === 'store' ? 'on' : ''}"><small>⬣</small>STORE</button>
+          <button data-navview="settings" class="${this.view === 'settings' ? 'on' : ''}"><small>⚙</small>SETTINGS</button>
+        </nav>
         <div class="valo-banner"><span class="valo-banner-side">SEASON 0</span><div class="valo-banner-mid"><b>JOIN THE DUEL</b><small>1V1 · GEM DUEL · DUEL ARENA</small></div><span class="valo-banner-side">BLACKSITE</span></div>
         <div class="valo-stage">
           <div class="valo-left">
@@ -481,6 +491,13 @@ export class MenuApp {
         <p class="mut">DUEL arena (36×32m) for 1v1 modes · full BLACKSITE (72×64m) for Practice/Training. The <b style="color:#67e8f9">mid GEM</b> decides rounds: take it for +speed/+damage/+armor and hold it to the buzzer.
         Use <b>power terminals</b> to move spawn doors and lane barriers. Breach panels can be blown by the Breacher — loudly. Everything is validated by one shared ruleset; in online play the server is the referee.</p>
       </div>`;
+    main.querySelectorAll('[data-navview]').forEach((b) => b.addEventListener('click', () => {
+      const next = (b as HTMLElement).dataset.navview as View;
+      if (next !== 'play' && this.lobbySearching) this.cancelLobbySearch(false);
+      this.view = next;
+      this.renderNav();
+      this.renderView();
+    }));
     main.querySelectorAll('[data-qmode]').forEach((b) => b.addEventListener('click', () => {
       if (this.lobbySearching) this.cancelLobbySearch(false);
       this.queueMode = (b as HTMLElement).dataset.qmode as 'ranked' | 'classic' | 'practice';
