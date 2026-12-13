@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import type { BoxCollider, TeamSide, WeaponId, OperatorId } from '@shared/types.js';
+import type { BoxCollider, TeamSide, WeaponId, OperatorId, WaypointNode, WaypointEdge } from '@shared/types.js';
 import { WEAPONS, shotIntervalSeconds } from '@shared/weapons.js';
-import { nearestWaypoint, findPath, waypointById } from '@shared/mapConfig.js';
+import { nearestWaypoint, findPath, waypointById, WAYPOINTS, WAYPOINT_EDGES } from '@shared/mapConfig.js';
 import { moveBody, type BodyState } from './Collision.js';
 import { SoldierModel, yawFromDir } from './Soldier.js';
 
@@ -45,6 +45,9 @@ export class Bot {
   private goalKey = '';
   private stuckTime = 0;
   private lastPos = { x: 0, z: 0 };
+  /** Navigation graph (BLACKSITE by default; DUEL bundle for 1v1 modes). */
+  navNodes: readonly WaypointNode[] = WAYPOINTS;
+  navEdges: readonly WaypointEdge[] = WAYPOINT_EDGES;
   /** Generic mission tag set by Game (e.g. 'plant', 'defuse', 'hold_site') */
   mission = 'patrol';
   objectiveId: 'ALPHA' | 'BRAVO' | null = null;
@@ -134,10 +137,13 @@ export class Bot {
     const key = `${Math.round(goal.x * 2)}:${Math.round(goal.z * 2)}`;
     if (key !== this.goalKey || this.pathNodes.length === 0) {
       this.goalKey = key;
-      const from = nearestWaypoint(this.body.x, this.body.z);
-      const to = nearestWaypoint(goal.x, goal.z);
-      const path = findPath(from.id, to.id, isDoorOpen);
-      this.pathNodes = path.map((id) => { const n = waypointById(id); return { x: n.x, z: n.z }; });
+      const from = nearestWaypoint(this.body.x, this.body.z, this.navNodes);
+      const to = nearestWaypoint(goal.x, goal.z, this.navNodes);
+      const path = findPath(from.id, to.id, isDoorOpen, this.navEdges);
+      this.pathNodes = path.map((id) => {
+        const n = this.navNodes.find((w) => w.id === id) ?? waypointById(id);
+        return { x: n.x, z: n.z };
+      });
       this.pathNodes.push({ x: goal.x, z: goal.z });
     }
 

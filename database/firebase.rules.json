@@ -1,0 +1,16 @@
+{
+  "rules": {
+    "players": {
+      "$usernameKey": {
+        ".read": true,
+        ".write": true
+      }
+    },
+    "presence": {
+      "$usernameKey": {
+        ".read": true,
+        ".write": true
+      }
+    }
+  }
+}

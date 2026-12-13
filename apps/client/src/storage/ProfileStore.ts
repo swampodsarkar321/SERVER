@@ -54,6 +54,19 @@ export function applyMatchOutcome(p: PlayerProfile, s: MatchOutcomeStats): numbe
 
 export function rankOf(p: PlayerProfile) { return rankForRR(p.rankRR); }
 
+/**
+ * Classic/custom/elimination outcome: career record + credits update, but
+ * rank rating and placement progress are deliberately untouched.
+ * Only Ranked matches (and online matches) may move RR — see MenuApp.handleMatchEnd.
+ */
+export function applyUnrankedOutcome(p: PlayerProfile, s: MatchOutcomeStats): void {
+  if (s.won) p.wins++; else p.losses++;
+  p.kills += s.kills; p.deaths += s.deaths; p.headshots += s.headshots;
+  p.matchesPlayed++;
+  p.credits += (s.won ? 120 : 60) + s.kills * 5 + s.objectivesDone * 25;
+  saveProfile(p);
+}
+
 export interface Settings {
   sensitivity: number;      // multiplier, 0.3..2.5
   volume: number;           // 0..1

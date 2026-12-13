@@ -1,5 +1,6 @@
 import type { BoxCollider } from '@shared/types.js';
 import { STATIC_COLLIDERS, MAP, OBJECTIVES } from '@shared/mapConfig.js';
+import type { ObjectiveSite } from '@shared/types.js';
 
 /**
  * In-game HUD: crosshair with dynamic spread, vitals, ammo, round/timer/score,
@@ -34,8 +35,19 @@ export class HUD {
   private lowHpEl!: HTMLElement;
   private toastWrap!: HTMLElement;
   private staticColliders: readonly BoxCollider[] = STATIC_COLLIDERS;
+  private mapBounds: { minX: number; maxX: number; minZ: number; maxZ: number } = MAP.bounds;
+  private mapWidth: number = MAP.widthX;
+  private mapLength: number = MAP.lengthZ;
+  private mapObjectives: readonly ObjectiveSite[] = OBJECTIVES;
 
-  constructor(parent: HTMLElement) {
+  constructor(parent: HTMLElement, colliders?: readonly BoxCollider[], bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }, objectives?: readonly ObjectiveSite[]) {
+    if (colliders) this.staticColliders = colliders;
+    if (objectives) this.mapObjectives = objectives;
+    if (bounds) {
+      this.mapBounds = bounds;
+      this.mapWidth = bounds.maxX - bounds.minX;
+      this.mapLength = bounds.maxZ - bounds.minZ;
+    }
     this.root = document.createElement('div');
     this.root.id = 'hud';
     this.root.innerHTML = `
@@ -207,18 +219,18 @@ export class HUD {
     const g = this.minimap.getContext('2d');
     if (!g) return;
     const W = this.minimap.width, H = this.minimap.height;
-    const sx = (x: number) => ((x - MAP.bounds.minX) / MAP.widthX) * W;
-    const sz = (z: number) => ((z - MAP.bounds.minZ) / MAP.lengthZ) * H;
+    const sx = (x: number) => ((x - this.mapBounds.minX) / this.mapWidth) * W;
+    const sz = (z: number) => ((z - this.mapBounds.minZ) / this.mapLength) * H;
     g.clearRect(0, 0, W, H);
     g.fillStyle = 'rgba(16,20,25,0.9)'; g.fillRect(0, 0, W, H);
     // walls
     g.fillStyle = '#3d4652';
     for (const c of this.staticColliders) {
       if (c.y1 < 2.2) continue; // low cover not drawn as wall
-      g.fillRect(sx(c.x - c.w / 2), sz(c.z - c.d / 2), (c.w / MAP.widthX) * W, (c.d / MAP.lengthZ) * H);
+      g.fillRect(sx(c.x - c.w / 2), sz(c.z - c.d / 2), (c.w / this.mapWidth) * W, (c.d / this.mapLength) * H);
     }
     // objectives
-    for (const o of OBJECTIVES) {
+    for (const o of this.mapObjectives) {
       const planted = opts.objectivePlanted === o.id;
       g.fillStyle = planted ? '#ff2222' : '#ff7a1a';
       g.beginPath(); g.arc(sx(o.x), sz(o.z), planted ? 5 : 3.5, 0, Math.PI * 2); g.fill();

@@ -4,11 +4,12 @@ import {
 import type { MatchMode, OperatorId, WeaponId } from '@shared/index.js';
 import {
   loadProfile, saveProfile, loadSettings, saveSettings, loadCareer, saveCareer,
-  applyMatchOutcome, hashLocalPassword, loadLocalAccounts, saveLocalAccounts,
+  applyMatchOutcome, applyUnrankedOutcome, hashLocalPassword, loadLocalAccounts, saveLocalAccounts,
   loadTournament, saveTournament,
   type PlayerProfile, type Settings, type CareerRecord, type TournamentState,
 } from '../storage/ProfileStore.js';
 import { Game, type MatchResult } from '../game/Game.js';
+import { fbLoadPlayer, fbSavePlayer, fbSetPresence, fbWatchPresenceCount, fbListEvents, fbListOfficialTournaments } from '../storage/FirebaseSync.js';
 
 type View = 'play' | 'operators' | 'loadout' | 'ranked' | 'tournaments' | 'career' | 'store' | 'settings';
 
@@ -51,6 +52,11 @@ export class MenuApp {
   private gameHost: HTMLDivElement | null = null;
   private pendingTournament = false;
   private toastTimer: number | undefined;
+  // Firebase cloud session (set at the username gate; null = local-only play)
+  private cloudUser: string | null = null;
+  private cloudEnabled = false;
+  private lastCloudJson = '';
+  private cloudTimer: number | undefined;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -60,8 +66,141 @@ export class MenuApp {
   }
 
   async init(): Promise<void> {
-    this.render();
     this.probeApi();
+    this.renderGate();
+  }
+
+  // ------------------------------------------------------------------ username gate + Firebase session
+  private renderGate(): void {
+    this.root.innerHTML = '';
+    const saved = (() => { try { return localStorage.getItem('arena-x-username') ?? ''; } catch { return ''; } })();
+    const gate = document.createElement('div');
+    gate.className = 'gate-screen';
+    gate.innerHTML = `
+      <div class="gate-art">
+        <div class="gate-art-inner">
+          <div class="gate-kicker">SRS · SAIRAH LABS</div>
+          <div class="gate-big">ARENA<br><span>X</span></div>
+          <div class="gate-sub">TACTICAL COMBAT. PURE SKILL.<br>GLOBAL DOMINATION.</div>
+          <div class="gate-coords">BLACKSITE // SEASON 0</div>
+        </div>
+      </div>
+      <div class="gate-form-wrap">
+        <div class="gate-card">
+          <div class="tag orange">OPERATOR LOGIN</div>
+          <h2>ENTER CALLSIGN</h2>
+          <p class="mut">A username is required before entering the game. Your profile, rank and settings are saved to Firebase Realtime Database — sign in with the same username on any device to restore your data.</p>
+          <div class="field" style="margin-top:16px">
+            <label>Username</label>
+            <input id="gate-name" placeholder="e.g. SHADOW-7" maxlength="16" autocomplete="username" value="${esc(saved)}" />
+          </div>
+          <div class="err hidden" id="gate-err"></div>
+          <div class="ok hidden" id="gate-ok"></div>
+          <button class="btn primary" id="gate-enter" style="width:100%;padding:14px">▶ ENTER ARENA X</button>
+          <button class="btn ghost" id="gate-skip" style="width:100%;margin-top:8px">PLAY OFFLINE (LOCAL ONLY)</button>
+          <p class="mut" style="font-size:11.5px;margin-top:12px">Username-only entry (prototype): saved data is public to anyone who knows the callsign — never store secrets. Real accounts can migrate to Firebase Auth later.</p>
+        </div>
+      </div>`;
+    this.root.appendChild(gate);
+    const input = gate.querySelector('#gate-name') as HTMLInputElement;
+    const errEl = gate.querySelector('#gate-err') as HTMLElement;
+    const okEl = gate.querySelector('#gate-ok') as HTMLElement;
+    const showErr = (m: string) => { errEl.textContent = m; errEl.classList.remove('hidden'); okEl.classList.add('hidden'); };
+    const showOk = (m: string) => { okEl.textContent = m; okEl.classList.remove('hidden'); errEl.classList.add('hidden'); };
+    const enter = async () => {
+      const name = input.value.trim();
+      if (!/^[A-Za-z0-9 _-]{3,16}$/.test(name)) { showErr('Username must be 3–16 characters (letters, numbers, spaces, _ or -).'); return; }
+      const btn = gate.querySelector('#gate-enter') as HTMLButtonElement;
+      btn.disabled = true;
+      showOk('Loading player data from Firebase…');
+      const { ok, data } = await fbLoadPlayer(name);
+      const bannedInfo = (data as { banned?: boolean; banReason?: string } | null)?.banned;
+      if (bannedInfo) {
+        const reason = (data as { banReason?: string }).banReason;
+        btn.disabled = false;
+        showErr(`This account is banned${reason ? `: ${reason}` : ''}. You can only play offline (local).`);
+        return;
+      }
+      this.cloudUser = name;
+      this.cloudEnabled = ok;
+      this.profile.username = name.toUpperCase();
+      try { localStorage.setItem('arena-x-username', name); } catch { /* ignore */ }
+      if (data) {
+        this.mergeCloudData(data);
+        showOk(ok ? `Welcome back, ${name.toUpperCase()} — cloud data synced.` : `Welcome back, ${name.toUpperCase()} (local copy).`);
+      } else {
+        showOk(ok ? `New operator registered: ${name.toUpperCase()} — cloud save on.` : `Cloud database blocked or unreachable — entering as ${name.toUpperCase()} with local save only.`);
+      }
+      saveProfile(this.profile);
+      this.enterGame();
+    };
+    gate.querySelector('#gate-enter')?.addEventListener('click', () => { void enter(); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') void enter(); });
+    gate.querySelector('#gate-skip')?.addEventListener('click', () => {
+      this.cloudUser = null;
+      this.cloudEnabled = false;
+      this.enterGame();
+    });
+    window.setTimeout(() => input.focus(), 50);
+  }
+
+  private mergeCloudData(data: { profile?: Record<string, unknown>; career?: Record<string, unknown>; settings?: Record<string, unknown>; history?: unknown[] }): void {
+    const rp = data.profile as unknown as PlayerProfile | undefined;
+    if (rp && ((rp.matchesPlayed ?? 0) >= (this.profile.matchesPlayed ?? 0))) {
+      this.profile = { ...this.profile, ...rp, username: this.profile.username };
+    }
+    const rc = data.career as Partial<CareerRecord> | undefined;
+    if (rc) {
+      const merged = { ...this.career };
+      (Object.keys(merged) as (keyof CareerRecord)[]).forEach((k) => {
+        const v = rc[k];
+        if (typeof v === 'number') merged[k] = Math.max(merged[k] as number, v);
+      });
+      this.career = merged;
+    }
+    if (data.settings) this.settings = { ...this.settings, ...(data.settings as Partial<Settings>) };
+    if (Array.isArray(data.history) && data.history.length > this.loadHistory().length) {
+      try { localStorage.setItem(HISTORY_KEY, JSON.stringify(data.history)); } catch { /* ignore */ }
+    }
+    saveProfile(this.profile);
+    saveSettings(this.settings);
+    saveCareer(this.career);
+  }
+
+  private enterGame(): void {
+    this.render();
+    if (this.cloudEnabled && this.cloudUser) {
+      void fbSetPresence(this.cloudUser, true);
+      void fbWatchPresenceCount((count) => {
+        const pill = this.root.querySelector('#presence-pill') as HTMLElement | null;
+        if (pill && count !== null) {
+          pill.classList.remove('hidden');
+          pill.innerHTML = `<span class="dot"></span>${count} ONLINE`;
+        }
+      });
+      void this.syncCloudNow(true);
+      window.clearInterval(this.cloudTimer);
+      this.cloudTimer = window.setInterval(() => { void this.syncCloudNow(false); }, 8000);
+      window.addEventListener('beforeunload', () => {
+        void this.syncCloudNow(true);
+        if (this.cloudUser) void fbSetPresence(this.cloudUser, false);
+      }, { once: true });
+    }
+  }
+
+  /** Push profile/career/settings/history to Firebase RTDB when changed (or forced). */
+  private async syncCloudNow(force: boolean): Promise<void> {
+    if (!this.cloudEnabled || !this.cloudUser) return;
+    const payload = {
+      profile: { ...this.profile },
+      career: { ...this.career },
+      settings: { ...this.settings },
+      history: this.loadHistory().slice(0, 12),
+    };
+    const json = JSON.stringify(payload);
+    if (!force && json === this.lastCloudJson) return;
+    const ok = await fbSavePlayer(this.cloudUser, payload);
+    if (ok) this.lastCloudJson = json;
   }
 
   private async probeApi(): Promise<void> {
@@ -129,6 +268,7 @@ export class MenuApp {
         <div class="logo"><div class="mark">X</div><div>ARENA&nbsp;X<small>SRS · SAIRAH LABS</small></div></div>
         <div class="top-spacer"></div>
         <div id="server-status"></div>
+        <span class="pill hidden" id="presence-pill"><span class="dot"></span>— ONLINE</span>
         <span class="pill" title="Local credits earned by playing">⬡ <span id="credits-val">${this.profile.credits}</span> CR</span>
         <span class="pill" id="top-profile">${esc(this.profile.username)}</span>
         <button class="btn small" id="account-btn">${this.apiOnline ? 'ACCOUNT' : 'LOGIN / REGISTER'}</button>
@@ -203,10 +343,20 @@ export class MenuApp {
         <div style="display:flex;gap:7px;margin-top:10px"><input id="friend-name" placeholder="Add callsign…" style="flex:1;background:#0d1014;border:1px solid #39414c;color:#fff;padding:8px 10px;font-size:13px;min-width:0"><button class="btn small" id="friend-add">ADD</button></div>
         <p class="mut" style="font-size:11px;margin-top:8px">Contacts are local in offline mode. Party invites & online presence activate with the game server.</p>
       </div>
+      <div class="h-title" style="margin-top:18px">LIVE <span>EVENTS</span></div>
+      <div class="panel" style="padding:8px 14px" id="events-panel"><p class="mut">Loading events…</p></div>
       <div class="h-title" style="margin-top:18px">LATEST <span>MATCHES</span></div>
       <div class="panel" style="padding:8px 14px">
         ${history.slice(0, 5).map((h) => `<div class="feedrow"><span class="tag ${h.won ? 'green' : 'orange'}">${h.won === null ? '—' : h.won ? 'WIN' : 'LOSS'}</span><span style="flex:1">${esc(h.mode)} · ${esc(h.score)}</span><span style="font-family:monospace;font-size:11px;color:#9aa3ad">${esc(h.kd)}${h.rrDelta !== undefined ? ` · ${h.rrDelta >= 0 ? '+' : ''}${h.rrDelta}RR` : ''}</span></div>`).join('') || '<p class="mut">No matches played yet. Deploy to BLACKSITE.</p>'}
       </div>`;
+    // Live events from Firebase (managed in the admin panel).
+    void fbListEvents().then((events) => {
+      const panel = this.root.querySelector('#events-panel') as HTMLElement | null;
+      if (!panel) return;
+      panel.innerHTML = events.length
+        ? events.map((e) => `<div class="feedrow"><span style="flex:1"><b style="color:#ffb03d">${esc(e.title)}</b><br><span style="color:#9aa3ad;font-size:11.5px">${esc(e.desc)}</span></span><span style="font-family:monospace;font-size:11px;color:#5f6a75">${esc(e.date)}${e.reward ? `<br><span style="color:#39d98a">${esc(e.reward)}</span>` : ''}</span></div>`).join('')
+        : '<p class="mut">No live events right now.</p>';
+    }).catch(() => undefined);
     side.querySelector('#side-edit-name')?.addEventListener('click', () => {
       const name = window.prompt('New callsign (3–16 chars):', this.profile.username);
       if (name && /^[A-Za-z0-9 _-]{3,16}$/.test(name.trim())) {
@@ -252,32 +402,48 @@ export class MenuApp {
   private viewPlay(main: HTMLElement): void {
     const rank = rankForRR(this.profile.rankRR);
     main.innerHTML = `
-      <div class="hero">
-        <div class="kicker">SEASON 0 · BLACKSITE PROTOCOL</div>
-        <h1>ARENA <em>X</em></h1>
-        <p>3v3 tactical competition on BLACKSITE. Activate the X-Core, hold the site, defuse under fire — and reshape the power grid, doors and cover to out-think the enemy. Pure skill. No pay-to-win.</p>
-        <div class="row">
-          <button class="btn primary" id="hero-xcore" style="font-size:15px;padding:14px 30px">▶ PLAY X-CORE</button>
-          <button class="btn" id="hero-quick">QUICK MATCH</button>
-          <button class="btn ghost" id="hero-practice">PRACTICE RANGE</button>
+      <div class="hero valo-hero">
+        <div class="valo-main">
+          <div class="kicker">SEASON 0 · BLACKSITE PROTOCOL</div>
+          <h1>READY TO <em>DEPLOY?</em></h1>
+          <p>3v3 tactical competition on BLACKSITE. Ranked queues with real players only — no bot fill. Classic is bots-only with no rank change.</p>
+          <div class="row">
+            <button class="btn valo-play" id="hero-ranked">▶ PLAY RANKED</button>
+            <button class="btn" id="hero-classic">CLASSIC MATCH</button>
+            <button class="btn ghost" id="hero-practice">PRACTICE</button>
+          </div>
+          <div class="valo-note">RANKED = real players only · CLASSIC = bots, no RR · PRACTICE = free training</div>
+        </div>
+        <div class="valo-card">
+          <div class="valo-card-op">${OPERATORS[this.profile.favoriteOperator].callsign.slice(0, 3)}</div>
+          <div class="valo-card-name">${OPERATORS[this.profile.favoriteOperator].callsign}</div>
+          <div class="valo-card-role">${OPERATORS[this.profile.favoriteOperator].role}</div>
+          <div class="valo-card-rank" style="color:${rank.color}">◆ ${rank.name.toUpperCase()} · ${this.profile.rankRR} RR</div>
+          <div class="valo-card-wl">${esc(this.profile.username)} · W ${this.profile.wins} · L ${this.profile.losses}</div>
         </div>
       </div>
-      <div class="h-title" style="margin-top:20px">SELECT <span>MODE</span></div>
+      <div class="h-title" style="margin-top:20px">SELECT <span>MODE</span> · 3 MODES</div>
       <div class="grid3">
-        ${[
-          { id: 'practice', t: 'PRACTICE RANGE', d: 'Target dummies, recoil drills and weapon testing. No stakes — just reps.', tag: 'SOLO · OFFLINE' },
-          { id: 'training', t: 'TRAINING GROUND', d: 'Timed target course: clear all 8 dummies in order against the clock.', tag: 'SOLO · TIMED' },
-          { id: 'elimination', t: 'ELIMINATION', d: '3v3 respawn combat. First team to 20 eliminations takes BLACKSITE.', tag: '3V3 · RESPAWN' },
-          { id: 'xcore', t: 'X-CORE COMPETITIVE', d: 'Best of 13 rounds. Plant and defend the X-Core. First to 7 wins the match.', tag: '3V3 · BEST OF 13' },
-          { id: 'custom', t: 'CUSTOM MATCH', d: 'Configure rounds, timers and bots, then run a private X-Core match on BLACKSITE.', tag: 'PRIVATE · CONFIGURABLE' },
-          { id: 'quick', t: 'QUICK MATCH', d: 'Fastest route into a competitive round. Connects to the authoritative game server when available.', tag: 'ONLINE / FALLBACK' },
-        ].map((m) => `
-          <button class="modetile" data-mode="${m.id}">
-            <div style="display:flex;justify-content:space-between;align-items:start"><span class="t">${m.t}</span><span class="tag orange">${m.tag}</span></div>
-            <div class="d">${m.d}</div>
-            <div class="go">DEPLOY →</div>
-          </button>`).join('')}
+        <button class="modetile" data-mode="practice">
+          <div style="display:flex;justify-content:space-between;align-items:start"><span class="t">PRACTICE</span><span class="tag">NO RANK</span></div>
+          <div class="d">Range dummies, recoil drills and weapon testing. Zero stakes — just reps. Free training, not a full match.</div>
+          <div class="go">ENTER RANGE →</div>
+          <div style="margin-top:8px;font-size:11.5px;color:#5f6a75"><span data-submode="training" style="text-decoration:underline;cursor:pointer">Training Ground (timed course) →</span></div>
+        </button>
+        <button class="modetile" data-mode="classic">
+          <div style="display:flex;justify-content:space-between;align-items:start"><span class="t">CLASSIC MATCH</span><span class="tag blue">NO RANK CHANGE</span></div>
+          <div class="d">1v1 GEM DUEL vs AI on the compact DUEL map — take the mid gem (+speed/damage/armor), hold it to the buzzer. Win/loss recorded, <b>rank RR will not change</b>.</div>
+          <div class="go">PLAY CLASSIC →</div>
+          <div style="margin-top:8px;font-size:11.5px;color:#5f6a75"><span data-submode="elimination" style="text-decoration:underline;cursor:pointer">Elimination →</span> · <span data-submode="custom" style="text-decoration:underline;cursor:pointer">Custom settings →</span></div>
+        </button>
+        <button class="modetile" data-mode="ranked" style="border-color:#6b3a17">
+          <div style="display:flex;justify-content:space-between;align-items:start"><span class="t">RANKED MATCH</span><span class="tag orange">RR +/−</span></div>
+          <div class="d">1v1 online ladder vs real players only. Placement (5 matches) — <b>wins add RR, losses deduct RR</b>. This is the only mode that changes your rank.</div>
+          <div class="go">PLAY RANKED →</div>
+          <div style="margin-top:8px;font-size:11.5px;color:#5f6a75"><span data-submode="quick" style="text-decoration:underline;cursor:pointer">Ranked Online (Quick Match) →</span></div>
+        </button>
       </div>
+      <p class="mut" style="margin-top:10px;font-size:12px">Tournaments have their own <b style="color:#ffb03d">TOURNAMENTS</b> section (left menu) — bracket matches never change ladder RR.</p>
       <div class="statgrid">
         <div class="statbox"><div class="v">${this.profile.wins}W · ${this.profile.losses}L</div><div class="k">Career Matches</div></div>
         <div class="statbox"><div class="v">${this.profile.kills}</div><div class="k">Eliminations</div></div>
@@ -290,13 +456,16 @@ export class MenuApp {
         Use <b>power terminals</b> to move security doors, raise lane barriers and cut/restore facility lights (sensors need power).
         Breach panels can be blown by the Breacher — loudly. Everything is validated by one shared ruleset; in online play the server is the referee.</p>
       </div>`;
-    main.querySelector('#hero-xcore')?.addEventListener('click', () => this.launchGame('xcore'));
+    main.querySelector('#hero-ranked')?.addEventListener('click', () => this.quickMatch());
+    main.querySelector('#hero-classic')?.addEventListener('click', () => this.launchGame('xcore', undefined, undefined, { ranked: false }));
     main.querySelector('#hero-practice')?.addEventListener('click', () => this.launchGame('practice'));
-    main.querySelector('#hero-quick')?.addEventListener('click', () => this.quickMatch());
-    main.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
-      const mode = (b as HTMLElement).dataset.mode as string;
+    main.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', (e) => {
+      const sub = (e.target as HTMLElement).closest('[data-submode]') as HTMLElement | null;
+      const mode = sub?.dataset.submode ?? (b as HTMLElement).dataset.mode as string;
       if (mode === 'quick') this.quickMatch();
       else if (mode === 'custom') this.showCustomSetup();
+      else if (mode === 'classic') this.launchGame('xcore', undefined, undefined, { ranked: false });
+      else if (mode === 'ranked') this.quickMatch(); // ranked = online queue, real players only
       else this.launchGame(mode as MatchMode);
     }));
   }
@@ -343,6 +512,9 @@ export class MenuApp {
         secondary: this.profile.secondaryWeapon,
         operator: this.profile.favoriteOperator,
         placement: this.profile.placementMatches < 5,
+        ranked: true,
+        map: 'duel',
+        gem: true,
       });
       if (cancelled) return;
       this.gameServerOnline = true;
@@ -553,11 +725,30 @@ export class MenuApp {
         <h3>MATCH HISTORY</h3>
         ${this.loadHistory().slice(0, 8).map((h) => `<div class="feedrow"><span class="tag ${h.won ? 'green' : 'orange'}">${h.won ? 'WIN' : 'LOSS'}</span><span style="flex:1">${esc(h.mode)} · ${esc(h.score)}</span><span style="font-family:monospace;font-size:11px;color:#9aa3ad">${esc(h.kd)}${h.rrDelta !== undefined ? ` · ${h.rrDelta >= 0 ? '+' : ''}${h.rrDelta} RR` : ''}</span><span style="color:#5f6a75;font-size:11px">${esc(h.date)}</span></div>`).join('') || '<p class="mut">No matches recorded yet.</p>'}
       </div>`;
-    main.querySelector('#ranked-play')?.addEventListener('click', () => this.launchGame('xcore'));
+    main.querySelector('#ranked-play')?.addEventListener('click', () => this.quickMatch());
   }
 
   // ------------------------------------------------------------------ TOURNAMENTS
   private viewTournaments(main: HTMLElement): void {
+    // Official tournaments (admin-managed via Firebase) on top, local bracket below.
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `
+      <div class="h-title">OFFICIAL <span>TOURNAMENTS</span></div>
+      <div id="official-list" style="margin-bottom:18px"><p class="mut">Loading official tournaments…</p></div>
+      <div id="tourney-local"></div>`;
+    main.appendChild(wrap);
+    void fbListOfficialTournaments().then((list) => {
+      const el = wrap.querySelector('#official-list') as HTMLElement | null;
+      if (!el) return;
+      el.innerHTML = list.length
+        ? `<div class="cardgrid">${list.map((t) => `
+          <div class="card"><div class="art" style="background:linear-gradient(135deg,#3a2b12,#14181e);color:#ffb03d;font-size:22px">${esc(t.name.slice(0, 14).toUpperCase())}</div>
+          <div class="body2"><div class="rl">${esc(t.format)} · ${esc(t.status)}</div><div class="nm" style="font-size:17px">${esc(t.name)}</div>
+          <p class="ds">Prize: <b style="color:#39d98a">${esc(t.prize || '—')}</b></p>
+          <p class="mut" style="font-size:12px">Date: ${esc(t.date || 'TBA')} · Official ARENA X tournament — registration via admin announcement.</p></div></div>`).join('')}</div>`
+        : '<div class="panel"><p class="mut">No official tournaments announced yet. Create one from the admin panel.</p></div>';
+    }).catch(() => undefined);
+    main = wrap.querySelector('#tourney-local') as HTMLElement;
     const t = loadTournament();
     if (!t) {
       main.innerHTML = `
@@ -945,12 +1136,64 @@ export class MenuApp {
   }
 
   // ------------------------------------------------------------------ LAUNCH
-  private launchGame(mode: MatchMode, custom?: Partial<{ roundsToWin: number; maxRounds: number; roundSeconds: number; detonationSeconds: number }>, network?: import('../game/net.js').NetClient): void {
+  private showLoadingScreen(mode: MatchMode): { el: HTMLDivElement; fill: HTMLElement; pct: HTMLElement; status: HTMLElement; errorBtn: HTMLElement } {
+    this.root.querySelector('#loading-screen')?.remove();
+    const modeNames: Record<MatchMode, string> = {
+      practice: 'PRACTICE RANGE', training: 'TRAINING GROUND', elimination: 'GEM DUEL · ELIMINATION',
+      xcore: 'GEM DUEL · CLASSIC', custom: 'CUSTOM MATCH', online: 'GEM DUEL · RANKED ONLINE',
+    };
+    const tips = [
+      'Use <b>power terminals</b> to move doors, raise barriers and cut/restore facility lights.',
+      'Sensors only report an <b>area</b> — never an exact position. Lights off = sensors off.',
+      'Hold <b>E</b> at Alpha/Bravo to activate the X-Core. Defenders: hold E to defuse.',
+      'Breach panels are loud. The enemy will hear you coming — breach with a plan.',
+      'Right-click to ADS. The SR-04 scope rewards patience.',
+    ];
+    const el = document.createElement('div');
+    el.id = 'loading-screen';
+    el.innerHTML = `
+      <div class="load-inner">
+        <div class="load-mark">X</div>
+        <div class="load-title">ARENA <em>X</em></div>
+        <div class="load-mode">LOADING · ${modeNames[mode]} · BLACKSITE</div>
+        <div class="load-barwrap"><div class="load-fill" id="load-fill"></div></div>
+        <div class="load-meta"><span id="load-status">Initializing…</span><span class="load-pct" id="load-pct">0%</span></div>
+        <div class="load-ring" id="load-ring"></div>
+        <div class="load-tip">${tips[Math.floor(Math.random() * tips.length)]}</div>
+        <button class="btn danger hidden" id="load-error-btn" style="margin-top:16px">RETURN TO MENU</button>
+      </div>`;
+    this.root.appendChild(el);
+    const refs = {
+      el,
+      fill: el.querySelector('#load-fill') as HTMLElement,
+      pct: el.querySelector('#load-pct') as HTMLElement,
+      status: el.querySelector('#load-status') as HTMLElement,
+      errorBtn: el.querySelector('#load-error-btn') as HTMLElement,
+    };
+    refs.errorBtn.addEventListener('click', () => this.closeGame());
+    return refs;
+  }
+
+  private setLoadingProgress(refs: { fill: HTMLElement; pct: HTMLElement; status: HTMLElement }, pct: number, label: string): void {
+    refs.fill.style.width = `${Math.round(pct)}%`;
+    refs.pct.textContent = `${Math.round(pct)}%`;
+    if (label) refs.status.textContent = label;
+  }
+
+  private hideLoadingScreen(el: HTMLElement): void {
+    el.classList.add('fade');
+    window.setTimeout(() => el.remove(), 500);
+  }
+
+  private launchGame(mode: MatchMode, custom?: Partial<{ roundsToWin: number; maxRounds: number; roundSeconds: number; detonationSeconds: number }>, network?: import('../game/net.js').NetClient, opts?: { ranked?: boolean }): void {
     if (this.activeGame) return;
     const host = document.createElement('div');
     host.style.cssText = 'position:absolute;inset:0;z-index:50;background:#000';
     this.root.appendChild(host);
     this.gameHost = host;
+    // Loading screen first: the whole scene builds behind it (staged progress from Game).
+    const loading = this.showLoadingScreen(mode);
+    const startedAt = performance.now();
     const game = new Game(host, {
       mode,
       settingsData: { ...this.settings },
@@ -961,12 +1204,27 @@ export class MenuApp {
       cosmeticColor: this.cosmeticColor(),
       custom,
       network,
+      ranked: opts?.ranked,
+      onLoadProgress: (pct, label) => this.setLoadingProgress(loading, pct, label),
       onSettingsChanged: (s) => { this.settings = { ...s }; saveSettings(this.settings); },
       onMatchEnd: (r) => this.handleMatchEnd(r),
       onExit: () => this.closeGame(),
     });
     this.activeGame = game;
-    game.start();
+    void game.start().then(async () => {
+      // Minimum believable loading time so fast machines still show a readable sequence.
+      const wait = Math.max(0, 1300 - (performance.now() - startedAt));
+      if (wait > 0) await new Promise((r) => window.setTimeout(r, wait));
+      if (this.activeGame !== game) return; // user backed out meanwhile
+      this.setLoadingProgress(loading, 100, 'Ready — press DEPLOY');
+      this.hideLoadingScreen(loading.el);
+    }).catch((err: unknown) => {
+      if (this.activeGame !== game) return;
+      console.error('[launch] scene load failed:', err);
+      this.setLoadingProgress(loading, 100, 'Scene load failed — check the console and try again.');
+      loading.errorBtn.classList.remove('hidden');
+      const ring = loading.el.querySelector('#load-ring'); ring?.remove();
+    });
   }
 
   private handleMatchEnd(r: MatchResult): void {
@@ -980,7 +1238,11 @@ export class MenuApp {
     if (r.mode === 'elimination') this.career.eliminationKills += r.kills;
     saveCareer(this.career);
 
-    if (!r.abandoned && (r.mode === 'xcore' || r.mode === 'custom' || r.mode === 'elimination' || r.mode === 'online')) {
+    // Rank rules: ONLY Ranked (and online) matches move RR. Classic/custom/elimination
+    // record the result without any rank change; practice/training never touch the ladder.
+    const displayMode = r.mode === 'xcore' ? (r.ranked ? 'RANKED' : 'CLASSIC') : r.mode.toUpperCase();
+    const appliesRR = !r.abandoned && (r.ranked === true || r.mode === 'online');
+    if (appliesRR) {
       const rrDelta = applyMatchOutcome(this.profile, {
         won: r.won === true, roundsFor: r.roundsFor, roundsAgainst: r.roundsAgainst,
         playerRounds: Math.max(1, r.roundsFor + r.roundsAgainst), kills: r.kills, deaths: r.deaths,
@@ -989,8 +1251,18 @@ export class MenuApp {
       this.career.highestRankRR = Math.max(this.career.highestRankRR, this.profile.rankRR);
       saveCareer(this.career);
       this.pushHistory({
-        date: new Date().toLocaleDateString(), mode: r.mode.toUpperCase(),
+        date: new Date().toLocaleDateString(), mode: displayMode,
         won: r.won, score: `${r.roundsFor}–${r.roundsAgainst}`, kd: `${r.kills}/${r.deaths}`, rrDelta,
+      });
+    } else if (!r.abandoned && (r.mode === 'xcore' || r.mode === 'custom' || r.mode === 'elimination')) {
+      applyUnrankedOutcome(this.profile, {
+        won: r.won === true, roundsFor: r.roundsFor, roundsAgainst: r.roundsAgainst,
+        playerRounds: Math.max(1, r.roundsFor + r.roundsAgainst), kills: r.kills, deaths: r.deaths,
+        headshots: r.headshots, objectivesDone: r.objectivesDone,
+      });
+      this.pushHistory({
+        date: new Date().toLocaleDateString(), mode: displayMode,
+        won: r.won, score: `${r.roundsFor}–${r.roundsAgainst}`, kd: `${r.kills}/${r.deaths}`,
       });
     } else {
       // Practice/training still record kills to career totals lightly (no RR)
@@ -1004,6 +1276,7 @@ export class MenuApp {
   }
 
   private closeGame(): void {
+    this.root.querySelector('#loading-screen')?.remove();
     try { this.activeGame?.dispose(); } catch { /* ignore */ }
     this.activeGame = null;
     this.gameHost?.remove();

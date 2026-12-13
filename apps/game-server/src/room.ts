@@ -2,11 +2,10 @@ import { Room, type Client } from 'colyseus';
 import {
   WEAPONS, falloffDamage, shotIntervalSeconds, computeRRDelta,
   createXCoreState, applyRoundWin,
-  STATIC_COLLIDERS, DOORS, BREACH_POINTS, DYNAMIC_COVER, POWER_TERMINALS,
-  OBJECTIVES, ATTACKER_SPAWNS, DEFENDER_SPAWNS, SENSOR_ZONES,
+  getMapBundle,
   moveBody, raycastWorld, raycastCapsule,
   isValidInput, sanitizeChat,
-  type BoxCollider, type TeamSide, type WeaponId, type WeaponSlot, type XCoreState, type BodyState,
+  type BoxCollider, type TeamSide, type WeaponId, type WeaponSlot, type XCoreState, type BodyState, type MapBundle,
 } from '../../../packages/shared/src/index.js';
 
 /**
@@ -78,11 +77,28 @@ export class XCoreRoom extends Room {
   private pucks: PuckEnt[] = [];
   private sensorCooldown = new Map<string, number>();
   private started = false;
-  private createOptions: { allowPartialStart?: boolean } = {};
+  private createOptions: { allowPartialStart?: boolean; ranked?: boolean; map?: string } = {};
+  /** Ranked queue (1v1): both real players must connect — bots never fill ranked. */
+  private rankedQueue = false;
+  private bundle: MapBundle = getMapBundle('blacksite');
 
-  onCreate(options: { roundsToWin?: number; maxRounds?: number; roundSeconds?: number; detonationSeconds?: number; allowPartialStart?: boolean } = {}): void {
+  /** Players required to start: ranked 1v1 = 2, everything else = 6 (3v3 rooms). */
+  private get queueNeeded(): number { return this.rankedQueue ? 2 : 6; }
+  // GEM DUEL: mid gem pickup/carrier state (server-authoritative for ranked online).
+  private gemMode = false;
+  private gemCarrierId: string | null = null;
+  private gemX = 0;
+  private gemZ = 0;
+  private pendingDraw = false;
+
+  onCreate(options: { roundsToWin?: number; maxRounds?: number; roundSeconds?: number; detonationSeconds?: number; allowPartialStart?: boolean; ranked?: boolean; map?: string; gem?: boolean } = {}): void {
     this.createOptions = options;
-    this.maxClients = 6;
+    this.rankedQueue = options.ranked === true;
+    this.bundle = getMapBundle(options.map === 'duel' ? 'duel' : 'blacksite');
+    this.gemMode = options.gem === true;
+    this.gemX = this.bundle.gemPos.x;
+    this.gemZ = this.bundle.gemPos.z;
+    this.maxClients = this.queueNeeded;
     this.match = createXCoreState(options.roundsToWin ?? 7, options.maxRounds ?? 13);
     this.setSimulationInterval((_dtMs: number) => this.tick(), 50); // 20 Hz snapshots, configurable via SNAPSHOT_MS env in index.ts tick divisor
     this.onMessage('input', (client: Client, msg: Record<string, unknown>) => this.onInput(client, msg));
@@ -121,13 +137,14 @@ export class XCoreRoom extends Room {
         client.send('system', { text: `Session recovered — welcome back, ${existing.name}.` });
         this.broadcast('system', { text: `${existing.name} reconnected and recovered their spot.` });
         this.broadcastSnapshot();
+        this.broadcastQueue();
         return;
       }
     }
     const atkCount = [...this.players.values()].filter((p) => p.side === 'ATK').length;
     const defCount = this.players.size - atkCount;
     const side: TeamSide = atkCount <= defCount ? 'ATK' : 'DEF';
-    const spawns = side === 'ATK' ? ATTACKER_SPAWNS : DEFENDER_SPAWNS;
+    const spawns = side === 'ATK' ? this.bundle.attackerSpawns : this.bundle.defenderSpawns;
     const spawn = spawns[this.joinOrder.length % spawns.length];
     const primary = (options.primary && WEAPONS[options.primary]?.slot === 'primary' ? options.primary : 'AR-01') as WeaponId;
     const secondary = (options.secondary && WEAPONS[options.secondary] ? options.secondary : 'P-01') as WeaponId;
@@ -157,10 +174,11 @@ export class XCoreRoom extends Room {
     };
     this.players.set(client.sessionId, p);
     this.joinOrder.push(client.sessionId);
-    console.log(`[xcore] ${p.name} (${client.sessionId}) joined as ${side} — ${this.players.size}/6`);
+    console.log(`[xcore] ${p.name} (${client.sessionId}) joined as ${side} — ${this.players.size}/${this.queueNeeded}`);
     client.send('system', { text: `Welcome ${p.name}. You are ${side === 'ATK' ? 'ATTACKER' : 'DEFENDER'}.` });
     this.maybeStartMatch();
     this.broadcastSnapshot();
+    this.broadcastQueue();
   }
 
   async onLeave(client: Client): Promise<void> {
@@ -183,6 +201,7 @@ export class XCoreRoom extends Room {
     this.joinOrder = this.joinOrder.filter((id) => id !== client.sessionId);
     this.broadcast('system', { text: `${p?.name ?? 'A player'} left the match.` });
     this.broadcastSnapshot();
+    this.broadcastQueue();
     this.checkRoundElimination();
   }
 
@@ -240,8 +259,19 @@ export class XCoreRoom extends Room {
     if (!p || !p.alive) return;
     const now = Date.now();
     if (msg.action === 'terminal' && msg.targetId) { this.toggleTerminal(p, msg.targetId); return; }
+    if (msg.action === 'gem' && this.gemMode && this.phase === 'active' && !this.gemCarrierId) {
+      if (Math.hypot(this.gemX - p.body.x, this.gemZ - p.body.z) < 2.1) {
+        this.gemCarrierId = p.id;
+        p.armor = Math.min(100, p.armor + 50);
+        p.objectivesDone++;
+        this.broadcast('system', { text: `${p.name} took the GEM (+speed +damage +armor)` });
+      } else {
+        p.violations++;
+      }
+      return;
+    }
     if (msg.action === 'plant' && this.phase === 'active' && p.side === 'ATK') {
-      const site = OBJECTIVES.find((o) => o.id === msg.targetId);
+      const site = this.bundle.objectives.find((o) => o.id === msg.targetId);
       if (site && Math.hypot(site.x - p.body.x, site.z - p.body.z) < site.radius + 0.5) {
         if (!p.channel || p.channel.kind !== 'plant' || p.channel.siteId !== site.id) p.channel = { kind: 'plant', siteId: site.id, progress: 0, lastAt: now };
         p.channel.lastAt = now;
@@ -249,7 +279,7 @@ export class XCoreRoom extends Room {
       return;
     }
     if (msg.action === 'defuse' && this.phase === 'planted' && p.side === 'DEF') {
-      const site = OBJECTIVES.find((o) => o.id === this.plantedSite);
+      const site = this.bundle.objectives.find((o) => o.id === this.plantedSite);
       if (site && msg.targetId === site.id && Math.hypot(site.x - p.body.x, site.z - p.body.z) < site.radius + 0.5) {
         if (!p.channel || p.channel.kind !== 'defuse') p.channel = { kind: 'defuse', siteId: site.id, progress: 0, lastAt: now };
         p.channel.lastAt = now;
@@ -259,7 +289,7 @@ export class XCoreRoom extends Room {
 
   private toggleTerminal(p: ServerPlayer, terminalId: string): void {
     if (this.phase === 'pre_round' || this.phase === 'match_end') return;
-    const t = POWER_TERMINALS.find((x) => x.id === terminalId);
+    const t = this.bundle.terminals.find((x) => x.id === terminalId);
     if (!t) return;
     if (Math.hypot(t.x - p.body.x, t.z - p.body.z) > 3.2) { p.violations++; return; } // must stand at the terminal
     if (t.controls.startsWith('door')) this.doorsOpen[t.controls] = !this.doorsOpen[t.controls];
@@ -277,7 +307,7 @@ export class XCoreRoom extends Room {
     const cd = operatorId === 'SENTINEL' ? 45000 : 40000;
     if (operatorId === 'BREACHER') {
       // breach panel first, else door blast
-      for (const b of BREACH_POINTS) {
+      for (const b of this.bundle.breach) {
         if (this.breachIntact[b.id] && Math.hypot(b.x - p.body.x, b.z - p.body.z) < 3.6) {
           this.breachIntact[b.id] = false;
           p.abilityCdUntil = now + cd;
@@ -327,10 +357,10 @@ export class XCoreRoom extends Room {
 
   // ---------------------------------------------------------------- tick loop
   private collidersNow(): BoxCollider[] {
-    const out: BoxCollider[] = STATIC_COLLIDERS.filter((c) => !BREACH_STATIC_IDS.has(c.id));
-    for (const d of DOORS) if (!this.doorsOpen[d.id]) out.push({ id: d.id, x: d.x, z: d.z, w: d.w, d: d.d, y0: 0, y1: d.h, material: 'metal', solid: true });
-    for (const b of BREACH_POINTS) if (this.breachIntact[b.id]) out.push({ id: b.id, x: b.x, z: b.z, w: b.w, d: b.d, y0: 0, y1: b.h, material: 'hazard', solid: true });
-    for (const c of DYNAMIC_COVER) if (this.coverRaised[c.id]) out.push({ id: `cover_${c.id}`, x: c.x, z: c.z, w: c.w, d: c.d, y0: 0, y1: c.raisedHeight, material: 'metal', solid: true });
+    const out: BoxCollider[] = this.bundle.colliders.filter((c) => !BREACH_STATIC_IDS.has(c.id));
+    for (const d of this.bundle.doors) if (!this.doorsOpen[d.id]) out.push({ id: d.id, x: d.x, z: d.z, w: d.w, d: d.d, y0: 0, y1: d.h, material: 'metal', solid: true });
+    for (const b of this.bundle.breach) if (this.breachIntact[b.id]) out.push({ id: b.id, x: b.x, z: b.z, w: b.w, d: b.d, y0: 0, y1: b.h, material: 'hazard', solid: true });
+    for (const c of this.bundle.covers) if (this.coverRaised[c.id]) out.push({ id: `cover_${c.id}`, x: c.x, z: c.z, w: c.w, d: c.d, y0: 0, y1: c.raisedHeight, material: 'metal', solid: true });
     for (const b of this.barriers) out.push({ id: b.id, x: b.x, z: b.z, w: b.w, d: b.d, y0: 0, y1: 2.1, material: 'glass', solid: true });
     return out;
   }
@@ -349,7 +379,18 @@ export class XCoreRoom extends Room {
       this.roundEndsAt = now + 100000;
       this.broadcast('system', { text: `Round ${this.match.round} is live.` });
     } else if (this.phase === 'active' && now >= this.roundEndsAt) {
-      this.endRound('DEF', 'Time expired — site held');
+      if (this.gemMode) {
+        const carrier = this.gemCarrierId ? this.players.get(this.gemCarrierId) : undefined;
+        if (carrier) this.endRound(carrier.side, 'Gem secured to the buzzer');
+        else {
+          this.phase = 'round_end';
+          this.phaseEndsAt = now + 3000;
+          this.pendingDraw = true;
+          this.broadcast('roundEnd', { winner: null, draw: true, reason: 'Round draw — gem not taken', atkScore: this.match.atkScore, defScore: this.match.defScore });
+        }
+      } else {
+        this.endRound('DEF', 'Time expired — site held');
+      }
     } else if (this.phase === 'planted' && now >= this.detonationEndsAt) {
       this.endRound('ATK', `X-Core detonated at ${this.plantedSite}`);
     } else if (this.phase === 'round_end' && now >= this.phaseEndsAt) {
@@ -361,7 +402,9 @@ export class XCoreRoom extends Room {
     }
     this.stepChannels(now);
     this.stepSensors(now);
-    if (this.started) this.broadcastSnapshot();
+    // Broadcast whenever anyone is in the room — including the ranked queue
+    // (waiting) phase, otherwise searching clients never see queue/snapshot updates.
+    if (this.players.size > 0) this.broadcastSnapshot();
   }
 
   private stepPlayers(dt: number, now: number): void {
@@ -389,7 +432,7 @@ export class XCoreRoom extends Room {
         const len = Math.hypot(wishX, wishZ);
         if (len > 0.001) { wishX /= len; wishZ /= len; }
         const base = p.input.crouch ? 2.5 : (p.input.sprint && p.input.moveZ > 0.3 && !p.input.ads) ? 7.3 : 4.7;
-        const speed = base * def.moveSpeedFactor * (p.input.ads ? 0.86 : 1);
+        const speed = base * def.moveSpeedFactor * (p.input.ads ? 0.86 : 1) * (this.gemCarrierId === p.id ? 1.15 : 1);
         if (p.input.jump && p.body.grounded) { p.body.vy = 5.6; p.body.grounded = false; }
         const height = p.input.crouch ? 1.25 : 1.8;
         moveBody(colliders, p.body, wishX * speed * dt, wishZ * speed * dt, 0.42, height, -21, dt);
@@ -443,7 +486,7 @@ export class XCoreRoom extends Room {
       }
       void height;
       if (victim) {
-        let raw = falloffDamage(def, bestDist) * (headshot ? def.headshotMultiplier : 1);
+        let raw = falloffDamage(def, bestDist) * (headshot ? def.headshotMultiplier : 1) * (this.gemCarrierId === p.id ? 1.15 : 1);
         let remaining = raw;
         if (victim.armor > 0) {
           const absorbed = Math.min(victim.armor, remaining * 0.5);
@@ -454,6 +497,11 @@ export class XCoreRoom extends Room {
         this.broadcast('hit', { victimId: victim.id, shooterId: p.id, damage: Math.round(remaining), headshot });
         victimClient(this, victim)?.send('damageTaken', { fromId: p.id, amount: Math.round(remaining), fromYaw: (Math.atan2(p.body.x - victim.body.x, -(p.body.z - victim.body.z)) * 180) / Math.PI });
         if (victim.hp <= 0 && victim.alive) {
+          if (this.gemCarrierId === victim.id) {
+            this.gemCarrierId = null;
+            this.gemX = victim.body.x; this.gemZ = victim.body.z;
+            this.broadcast('system', { text: 'The GEM was dropped!' });
+          }
           victim.alive = false; victim.hp = 0; victim.deaths++;
           p.kills++; if (headshot) p.headshots++;
           this.broadcast('kill', { killerId: p.id, killerName: p.name, victimId: victim.id, victimName: victim.name, weaponId: def.id, headshot });
@@ -477,7 +525,7 @@ export class XCoreRoom extends Room {
     for (const p of this.players.values()) {
       if (!p.channel) continue;
       const stale = now - p.channel.lastAt > 350 || !p.alive;
-      const site = OBJECTIVES.find((o) => o.id === p.channel!.siteId);
+      const site = this.bundle.objectives.find((o) => o.id === p.channel!.siteId);
       const inRange = site ? Math.hypot(site.x - p.body.x, site.z - p.body.z) < site.radius + 0.8 : false;
       if (stale || !inRange) { p.channel = null; continue; }
       p.channel.progress += 0.05;
@@ -508,7 +556,7 @@ export class XCoreRoom extends Room {
   private stepSensors(now: number): void {
     if (!this.lightsOn) return;
     const check = (observing: TeamSide, targets: ServerPlayer[]) => {
-      for (const zone of SENSOR_ZONES) {
+      for (const zone of this.bundle.sensors) {
         const anyIn = targets.some((t) => {
           const dx = t.body.x - zone.x, dz = t.body.z - zone.z;
           const moving = Math.hypot(t.input.moveX, t.input.moveZ) > 0.1;
@@ -539,12 +587,26 @@ export class XCoreRoom extends Room {
   }
 
   // ---------------------------------------------------------------- rounds
+  private broadcastQueue(): void {
+    this.broadcast('queue', {
+      count: this.players.size,
+      needed: this.queueNeeded,
+      state: this.started ? 'found' : 'searching',
+      ranked: this.rankedQueue,
+    });
+  }
+
   private maybeStartMatch(): void {
     if (this.started) return;
     const total = this.players.size;
     const atk = [...this.players.values()].filter((p) => p.side === 'ATK').length;
     const def = total - atk;
-    if (total >= 6 || (total >= 2 && atk >= 1 && def >= 1 && this.createOptions.allowPartialStart)) {
+    // Ranked (PUBG/FF-style 1v1): queue until BOTH real players connect — never bot-fill.
+    // Non-ranked rooms may start partial when the creator opted in (dev/tests).
+    const canStart = this.rankedQueue
+      ? total >= 2 && atk >= 1 && def >= 1
+      : total >= 6 || (total >= 2 && atk >= 1 && def >= 1 && this.createOptions.allowPartialStart);
+    if (canStart) {
       this.started = true;
       this.lock(); // matchmaking closed; reconnections still allowed
       this.startRound();
@@ -558,9 +620,12 @@ export class XCoreRoom extends Room {
     this.lightsOn = true;
     this.barriers = []; this.pucks = [];
     this.plantedSite = null;
+    this.gemCarrierId = null;
+    this.gemX = this.bundle.gemPos.x;
+    this.gemZ = this.bundle.gemPos.z;
     let ai = 0, di = 0;
     for (const p of this.players.values()) {
-      const spawns = p.side === 'ATK' ? ATTACKER_SPAWNS : DEFENDER_SPAWNS;
+      const spawns = p.side === 'ATK' ? this.bundle.attackerSpawns : this.bundle.defenderSpawns;
       const s = spawns[p.side === 'ATK' ? (ai++) % spawns.length : (di++) % spawns.length];
       p.body = { x: s.x, y: 0, z: s.z, vy: 0, grounded: true };
       p.yaw = (s.yawDeg * Math.PI) / 180; p.pitch = 0;
@@ -594,6 +659,7 @@ export class XCoreRoom extends Room {
   }
 
   private advanceAfterRound(): void {
+    if (this.pendingDraw) { this.pendingDraw = false; this.startRound(); return; }
     if (this.match.phase === 'MATCH_FINISHED' || this.match.winner) { this.finishMatch(); return; }
     // side switch feedback is implicit in the next snapshot sides (swapped in startRound via side flip below)
     if (this.match.phase === 'SIDE_SWITCH') {
@@ -660,6 +726,7 @@ export class XCoreRoom extends Room {
       timer: +timer.toFixed(1),
       match: { round: this.match.round, atkScore: this.match.atkScore, defScore: this.match.defScore, inOvertime: this.match.inOvertime, winner: this.match.winner },
       plantedSite: this.plantedSite,
+      gem: { x: this.gemX, z: this.gemZ, carrierId: this.gemCarrierId, mode: this.gemMode },
       players,
       barriers: this.barriers.map((b) => ({ id: b.id, x: b.x, z: b.z, w: b.w, d: b.d, hp: Math.max(0, Math.round(b.hp)), team: b.team })),
       pucks: this.pucks.map((pk) => ({ x: pk.x, z: pk.z, team: pk.team })),

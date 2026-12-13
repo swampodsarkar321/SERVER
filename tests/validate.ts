@@ -11,7 +11,7 @@ import {
   STATIC_COLLIDERS, MAP, ATTACKER_SPAWNS, DEFENDER_SPAWNS, OBJECTIVES,
   WAYPOINTS, findPath, nearestWaypoint,
   isValidInput, isPlausibleMovement,
-  collidesAt, moveBody, raycastWorld, hasLineOfSight,
+  collidesAt, moveBody, raycastWorld, hasLineOfSight, DUEL_BUNDLE,
   type BodyState,
 } from '../packages/shared/src/index.js';
 // @ts-ignore — plain-JS port under test for parity
@@ -123,6 +123,22 @@ console.log('== Physics ==');
   check('LOS blocked by wall', !hasLineOfSight(statics, -20, 1.6, -9.5, 0, 1.6, -9.5));
   check('LOS through archway gap', hasLineOfSight(statics, -20, 1.6, -18, -10, 1.6, -18));
   check('Reactor core blocks LOS', !hasLineOfSight(statics, -6, 1.6, 0, 6, 1.6, 0));
+}
+
+console.log('== Duel map (1v1 bundle) ==');
+check('Duel map is half-size 36x32', DUEL_BUNDLE.widthX === 36 && DUEL_BUNDLE.lengthZ === 32);
+check('Duel colliders inside duel bounds', DUEL_BUNDLE.colliders.every((c) => c.x - c.w / 2 >= DUEL_BUNDLE.bounds.minX - 1 && c.x + c.w / 2 <= DUEL_BUNDLE.bounds.maxX + 1 && c.z - c.d / 2 >= DUEL_BUNDLE.bounds.minZ - 1 && c.z + c.d / 2 <= DUEL_BUNDLE.bounds.maxZ + 1));
+for (const [label, spawns] of [['duel attacker', DUEL_BUNDLE.attackerSpawns], ['duel defender', DUEL_BUNDLE.defenderSpawns]] as const) {
+  for (const [i, sp] of spawns.entries()) {
+    check(`${label} spawn ${i} is clear`, !collidesAt(DUEL_BUNDLE.colliders, sp.x, sp.z, 0, 0.42, 1.8), `at ${sp.x},${sp.z}`);
+  }
+}
+{
+  const from = nearestWaypoint(DUEL_BUNDLE.attackerSpawns[1].x, DUEL_BUNDLE.attackerSpawns[1].z, DUEL_BUNDLE.waypoints).id;
+  const gem = nearestWaypoint(DUEL_BUNDLE.gemPos.x, DUEL_BUNDLE.gemPos.z, DUEL_BUNDLE.waypoints).id;
+  const east = nearestWaypoint(DUEL_BUNDLE.defenderSpawns[1].x, DUEL_BUNDLE.defenderSpawns[1].z, DUEL_BUNDLE.waypoints).id;
+  check('Duel path spawn → GEM (doors closed)', findPath(from, gem, () => false, DUEL_BUNDLE.edges).length > 1);
+  check('Duel path spawn → east spawn (doors closed)', findPath(from, east, () => false, DUEL_BUNDLE.edges).length > 1);
 }
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

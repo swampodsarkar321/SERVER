@@ -11,10 +11,10 @@ import type {
   BoxCollider, DoorId, MatchMode, MatchSettings, OperatorId, TeamSide, WeaponId, WeaponSlot,
 } from '@shared/index.js';
 import {
-  STATIC_COLLIDERS, ATTACKER_SPAWNS, DEFENDER_SPAWNS, OBJECTIVES, POWER_TERMINALS,
-  SENSOR_ZONES, BREACH_POINTS, MAP, DEFAULT_XCORE_SETTINGS, createXCoreState, applyRoundWin,
+  DEFAULT_XCORE_SETTINGS, createXCoreState, applyRoundWin,
   type XCoreState,
 } from '@shared/index.js';
+import { getMapBundle, type MapBundle } from '@shared/mapBundles.js';
 import { MapBuilder, type TerrainVisualState } from './MapBuilder.js';
 import { PlayerController } from './PlayerController.js';
 import { WeaponView } from './WeaponView.js';
@@ -29,6 +29,8 @@ import type { NetClient } from './net.js';
 
 export interface MatchResult {
   mode: MatchMode;
+  /** True only for Ranked (and online) matches — RR may change. Classic/custom/practice: false. */
+  ranked: boolean;
   won: boolean | null;
   roundsFor: number;
   roundsAgainst: number;
@@ -54,6 +56,10 @@ export interface GameConfig {
   onSettingsChanged: (s: Settings) => void;
   /** Present in online mode: the authoritative server session (see net.ts). */
   network?: NetClient;
+  /** Ranked/X-Core ladder flag: only ranked (or online) results may change RR. */
+  ranked?: boolean;
+  /** Loading-screen progress (0..100 + stage label) while the scene builds. */
+  onLoadProgress?: (pct: number, label: string) => void;
 }
 
 interface WeaponRuntime { id: WeaponId; mag: number; reserve: number; reloading: number; reloadDuration: number; }
@@ -68,6 +74,7 @@ interface RemoteEnt {
 interface NetPlayerSnap { id: string; name: string; side: TeamSide; x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; alive: boolean; crouching: boolean; slot: WeaponSlot; mag: number; reserve: number; abilityReadyIn: number; kills: number; deaths: number; headshots: number; objectivesDone: number; connected?: boolean; }
 interface NetSnapshotLike {
   phase: string; timer: number; plantedSite: string | null;
+  gem?: { x: number; z: number; carrierId: string | null; mode: boolean };
   match: { round: number; atkScore: number; defScore: number; inOvertime: boolean; winner: TeamSide | null };
   players: NetPlayerSnap[];
   barriers?: { id: string; x: number; z: number; w: number; d: number; hp: number; team: TeamSide }[];
@@ -111,6 +118,8 @@ export class Game {
 
   // match config / state
   private matchSettings: MatchSettings;
+  /** Active map: DUEL (36×32, 1v1 modes) or full BLACKSITE (practice/training). */
+  private readonly mapBundle: MapBundle;
   private isCompetitive = false;
   private xcore: XCoreState = createXCoreState();
   private phase: 'briefing' | 'pre_round' | 'active' | 'planted' | 'round_end' | 'match_end' | 'free' = 'briefing';
@@ -181,6 +190,24 @@ export class Game {
   private lastTerrainJson = '';
   private netOverlay: HTMLDivElement | null = null;
   private netStatusText: HTMLElement | null = null;
+  private queueSinceAt = 0;
+  private mmOverlay: HTMLDivElement | null = null;
+  private mmSlots: HTMLElement | null = null;
+  private mmCount: HTMLElement | null = null;
+  private mmTimer: HTMLElement | null = null;
+  private mmList: HTMLElement | null = null;
+  private mmStatus: HTMLElement | null = null;
+  private mmNeededEl: HTMLElement | null = null;
+  private queueNeeded = 2;
+  // ---- GEM DUEL logic (centre gem: take it for benefits, hold it to the buzzer to win) ----
+  private readonly gemEnabled: boolean;
+  private gemCarrierId: string | null = null; // 'player' | bot id | remote session id
+  private gemPosNow = { x: 0, z: 0 };
+  private gemChannelT = 0;
+  private gemBotChannelT = 0;
+  private gemGroup: THREE.Group | null = null;
+  private gemCrystal: THREE.Mesh | null = null;
+  private pendingDraw = false;
 
   // DOM overlays
   private startOverlay!: HTMLDivElement;
@@ -195,6 +222,12 @@ export class Game {
     this.settings = { ...cfg.settingsData };
     this.matchSettings = { ...DEFAULT_XCORE_SETTINGS, ...(cfg.custom ?? {}) };
     this.isCompetitive = cfg.mode === 'xcore' || cfg.mode === 'custom';
+    this.mapBundle = getMapBundle(
+      cfg.mode === 'xcore' || cfg.mode === 'custom' || cfg.mode === 'elimination' || cfg.mode === 'online' ? 'duel' : 'blacksite',
+    );
+    if (cfg.mode === 'elimination' && !cfg.custom?.eliminationTargetKills) this.matchSettings.eliminationTargetKills = 10;
+    this.gemEnabled = cfg.mode === 'xcore' || cfg.mode === 'custom';
+    this.gemPosNow = { ...this.mapBundle.gemPos };
     const prim = WEAPONS[cfg.primary], sec = WEAPONS[cfg.secondary];
     this.weapons = {
       primary: { id: cfg.primary, mag: prim.magazine, reserve: prim.reserveAmmo, reloading: 0, reloadDuration: prim.reloadTime },
@@ -205,7 +238,14 @@ export class Game {
   }
 
   // -------------------------------------------------------------- lifecycle
-  start(): void {
+  /** Yield one frame between build stages so the loading screen can paint progress. */
+  private async loadStage(pct: number, label: string): Promise<void> {
+    this.cfg.onLoadProgress?.(pct, label);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (this.disposed) throw new Error('load-cancelled');
+  }
+
+  async start(): Promise<void> {
     this.container.innerHTML = '';
     this.container.style.position = 'absolute';
     this.container.style.inset = '0';
@@ -214,6 +254,7 @@ export class Game {
     this.renderer.domElement.style.position = 'absolute';
     this.renderer.domElement.style.inset = '0';
     this.container.appendChild(this.renderer.domElement);
+    await this.loadStage(8, 'Initializing renderer…');
     this.applyGraphics(this.settings.graphics, true);
 
     this.scene = new THREE.Scene();
@@ -226,6 +267,7 @@ export class Game {
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       pmrem.dispose();
     }
+    await this.loadStage(20, 'Preparing lighting & post-processing…');
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, 1, 0.08, 240);
     this.setupPostProcessing();
     this.camera.rotation.order = 'YXZ';
@@ -233,12 +275,16 @@ export class Game {
     this.camera.add(this.weaponView.group);
     this.weaponView.setWeapon(this.cfg.primary);
     this.weaponView.setCosmetic(this.cfg.cosmeticColor);
+    await this.loadStage(32, this.cfg.mode === 'online' ? 'Syncing with authoritative server…' : 'Loading weapons & operator kit…');
 
-    this.builder = new MapBuilder(this.settings.graphics);
+    await this.loadStage(42, 'Building BLACKSITE facility…');
+    this.builder = new MapBuilder(this.settings.graphics, this.mapBundle);
     this.scene.add(this.builder.group);
+    if (this.mapBundle.id === 'duel') this.createGemVisual();
     this.effects = new Effects(this.scene);
+    await this.loadStage(64, 'Baking textures, lights & atmosphere…');
 
-    this.hud = new HUD(this.container);
+    this.hud = new HUD(this.container, this.mapBundle.colliders, this.mapBundle.bounds, this.mapBundle.objectives);
     this.hud.setMinimapVisible(this.settings.showMinimap);
     this.audio.setVolume(this.settings.volume);
     this.player.sensitivity = this.settings.sensitivity;
@@ -250,6 +296,8 @@ export class Game {
       else if (kind === 'land') this.audio.land();
     };
 
+    await this.loadStage(74, 'HUD & audio systems ready…');
+
     // Training beacon for the ordered-targets course
     this.trainingBeacon = new THREE.Mesh(
       new THREE.CylinderGeometry(0.5, 0.5, 5, 14, 1, true),
@@ -258,8 +306,11 @@ export class Game {
     this.trainingBeacon.visible = false;
     this.scene.add(this.trainingBeacon);
 
+    await this.loadStage(82, 'Preparing briefing…');
     this.buildOverlays();
+    await this.loadStage(90, this.cfg.mode === 'online' ? 'Joining live match…' : 'Spawning squads & objectives…');
     this.setupMatchEntities();
+    await this.loadStage(97, 'Finalizing deployment…');
     this.attachInput();
     this.resize();
     window.addEventListener('resize', this.onResize);
@@ -377,9 +428,13 @@ export class Game {
   private buildOverlays(): void {
     const modeNames: Record<MatchMode, string> = {
       practice: 'PRACTICE RANGE', training: 'TRAINING GROUND', elimination: 'ELIMINATION',
-      xcore: 'X-CORE COMPETITIVE', custom: 'CUSTOM MATCH', online: 'X-CORE ONLINE',
+      xcore: this.cfg.ranked ? 'X-CORE RANKED' : 'X-CORE CLASSIC', custom: 'CUSTOM MATCH (CLASSIC)', online: 'X-CORE ONLINE · RANKED',
     };
-    const objectivesText = this.isCompetitive
+    const objectivesText = this.cfg.mode === 'online'
+      ? 'Ranked 1v1 matchmaking: the match starts when <b style="color:#ffb03d">both real players</b> connect — no bots in ranked. Best of 13 rounds on the DUEL map: take the <b style="color:#67e8f9">mid GEM</b> (+speed, +damage, +armor) and hold it to the buzzer, or eliminate your rival.'
+      : this.gemEnabled
+      ? `1v1 GEM DUEL — best of ${this.matchSettings.maxRounds}, first to ${this.matchSettings.roundsToWin} rounds. The <b style="color:#67e8f9">GEM</b> spawns at mid: whoever takes it gains <b>+speed, +15% damage, +50 armor</b>. Hold it until the buzzer to win the round — if you die, the gem drops for your rival. Eliminate your opponent to win instantly.`
+      : this.isCompetitive
       ? `Best of ${this.matchSettings.maxRounds} · first to ${this.matchSettings.roundsToWin}. You are <b style="color:#ffb03d">${this.playerRole === 'ATK' ? 'ATTACKER' : 'DEFENDER'}</b>.
          ${this.playerRole === 'ATK' ? 'Reach Alpha or Bravo and hold <span class="kbd">E</span> for 4s to activate the X-Core, then defend it for 35s.' : 'Hold both sites. If the Core activates, hold <span class="kbd">E</span> at it for 5s to defuse.'}`
       : this.cfg.mode === 'practice' ? 'Shoot the holographic dummies. Test every weapon (<span class="kbd">1</span>/<span class="kbd">2</span>), reload with <span class="kbd">R</span>, master recoil and ADS.'
@@ -392,6 +447,11 @@ export class Game {
         <div class="tag orange">${modeNames[this.cfg.mode]} · BLACKSITE</div>
         <h2 style="margin-top:10px">${this.cfg.mode === 'practice' || this.cfg.mode === 'training' ? 'RANGE LIVE' : 'ROUND 1'}</h2>
         <p class="mut" style="margin-top:6px">${objectivesText}</p>
+        ${this.cfg.mode === 'xcore' || this.cfg.mode === 'online'
+          ? (this.cfg.ranked === true || this.cfg.mode === 'online'
+            ? '<p class="mut" style="margin-top:6px;color:#ffb03d">Ranked match — win/loss will change your RR.</p>'
+            : '<p class="mut" style="margin-top:6px;color:#9aa3ad">Classic match — rank rating will NOT change.</p>')
+          : ''}
         <p class="mut" style="margin-top:8px">Operator <b style="color:#fff">${OPERATORS[this.cfg.operator].callsign}</b> — ${OPERATORS[this.cfg.operator].abilityName} on <span class="kbd">Q</span>. Power terminals (<span class="kbd">E</span>) control doors, barriers and facility lights.</p>
         <div class="stack"><button class="btn primary" id="deploy-btn">▶ DEPLOY</button></div>
         <p class="mut" style="margin-top:12px;font-size:12px">WASD move · Mouse aim · LMB fire · RMB ADS · Shift sprint · Ctrl crouch · Space jump · R reload · 1/2 weapons · Esc pause</p>
@@ -486,6 +546,33 @@ export class Game {
         void this.net?.leave();
         this.cfg.onExit();
       });
+
+      // Dedicated ranked matchmaking window (PUBG/FF-style search: slots, timer, player list).
+      this.mmOverlay = document.createElement('div');
+      this.mmOverlay.className = 'overlay hidden';
+      this.mmOverlay.style.zIndex = '45'; // above the briefing overlay (z-40) so searching is visible pre-deploy too
+      this.mmOverlay.innerHTML = `
+        <div class="sheet mm-sheet">
+          <div class="tag orange">RANKED MATCHMAKING</div>
+          <h2>SEARCHING PLAYERS</h2>
+          <div class="mm-slots" id="mm-slots">${'<span class="mm-slot"></span>'.repeat(6)}</div>
+          <div class="mm-countline"><span><b id="mm-count">0</b><span id="mm-needed">/2</span> REAL PLAYERS FOUND</span><span class="mm-timer" id="mm-timer">00:00</span></div>
+          <ul class="mm-list" id="mm-list"></ul>
+          <p class="mut mm-status" id="mm-status">Real players only — ranked never fills with bots.</p>
+          <p class="mut" style="font-size:11.5px">Match starts instantly when the 6th real player connects. Keep this tab open; your spot is held if the server sleeps.</p>
+          <div class="stack"><button class="btn danger" id="mm-cancel-btn">CANCEL SEARCH</button></div>
+        </div>`;
+      this.container.appendChild(this.mmOverlay);
+      this.mmSlots = this.mmOverlay.querySelector('#mm-slots') as HTMLElement;
+      this.mmCount = this.mmOverlay.querySelector('#mm-count') as HTMLElement;
+      this.mmTimer = this.mmOverlay.querySelector('#mm-timer') as HTMLElement;
+      this.mmList = this.mmOverlay.querySelector('#mm-list') as HTMLElement;
+      this.mmStatus = this.mmOverlay.querySelector('#mm-status') as HTMLElement;
+      this.mmNeededEl = this.mmOverlay.querySelector('#mm-needed') as HTMLElement;
+      this.mmOverlay.querySelector('#mm-cancel-btn')?.addEventListener('click', () => {
+        void this.net?.leave();
+        this.cfg.onExit();
+      });
     }
 
     this.scopeOverlay = document.createElement('div');
@@ -530,7 +617,7 @@ export class Game {
       // Server-authoritative session: no local bots — remote players arrive via NetClient
       // snapshots, and the server owns rounds, damage, terrain and channels.
       this.phase = 'active';
-      const s = ATTACKER_SPAWNS[1];
+      const s = this.mapBundle.attackerSpawns[1];
       this.player.teleport(s.x, s.z, s.yawDeg);
       this.net.onSnapshot = (snap) => {
         this.netSnapshot = snap as NetSnapshotLike;
@@ -546,7 +633,7 @@ export class Game {
     if (this.cfg.mode === 'practice' || this.cfg.mode === 'training') {
       this.phase = 'free';
       this.spawnDummySet();
-      const s = ATTACKER_SPAWNS[1];
+      const s = this.mapBundle.attackerSpawns[1];
       this.player.teleport(s.x, s.z, s.yawDeg);
       if (this.cfg.mode === 'training') {
         this.trainingBeacon.visible = true;
@@ -555,25 +642,21 @@ export class Game {
       }
       return;
     }
-    // Bots for team modes
+    // 1v1 modes: exactly one enemy bot (no ally bots, no bot teammates).
     const mkBot = (idx: number, side: TeamSide) => {
       const spec = BOT_LOADOUTS[idx % BOT_LOADOUTS.length];
-      // Swap model team colour when side switches: rebuild model kind by recreating soldier accent via new model.
       const bot = new Bot(`bot${idx}`, spec.name, side, spec.operator, spec.weapon, spec.skill);
+      bot.navNodes = this.mapBundle.waypoints;
+      bot.navEdges = this.mapBundle.edges;
       bot.mission = 'patrol';
       this.scene.add(bot.model.group);
       return bot;
     };
-    this.bots = [
-      mkBot(0, this.playerRole), mkBot(1, this.playerRole),
-      mkBot(2, this.playerRole === 'ATK' ? 'DEF' : 'ATK'),
-      mkBot(3, this.playerRole === 'ATK' ? 'DEF' : 'ATK'),
-      mkBot(4, this.playerRole === 'ATK' ? 'DEF' : 'ATK'),
-    ];
+    this.bots = [mkBot(3, this.playerRole === 'ATK' ? 'DEF' : 'ATK')];
     if (this.cfg.mode === 'elimination') {
       this.phase = 'free';
       this.resetPositionsForRound(true);
-      this.hud.announce('ELIMINATION', 'FIRST TEAM TO 20 KILLS', 3);
+      this.hud.announce('DUEL', `FIRST TO ${this.matchSettings.eliminationTargetKills} KILLS WINS`, 3);
     } else {
       this.startRound(true);
     }
@@ -635,12 +718,16 @@ export class Game {
         for (const d of ['door_security', 'door_alpha', 'door_bravo'] as DoorId[]) this.builder.setDoor(d, this.terrain.doorsOpen[d]);
         for (const c of ['cover_north', 'cover_south']) this.builder.setCover(c, this.terrain.coverRaised[c]);
         this.builder.setLights(this.terrain.lightsOn);
-        for (const b of BREACH_POINTS) {
+        for (const b of this.mapBundle.breach) {
           if (this.terrain.breachIntact[b.id]) this.builder.resetBreach(b.id);
           else this.builder.breach(b.id);
         }
         this.rebuildFrameColliders();
       }
+    }
+    if (s.gem) {
+      this.gemPosNow = { x: Number(s.gem.x ?? 0), z: Number(s.gem.z ?? 0) };
+      this.gemCarrierId = s.gem.carrierId ? (s.gem.carrierId === this.net?.sessionId ? 'player' : String(s.gem.carrierId)) : null;
     }
     this.syncNetBarriers(s);
     this.syncNetPucks(s);
@@ -671,6 +758,16 @@ export class Game {
         this.scene.remove(r.model.group);
         this.remotes.delete(id);
       }
+    }
+    // Ranked matchmaking queue: while the server waits for 6 real players, show the
+    // dedicated matchmaking window (slots + timer + player list). Hidden at match start.
+    if (s.phase === 'waiting') {
+      if (!this.queueSinceAt) this.queueSinceAt = performance.now();
+      const secs = Math.floor((performance.now() - this.queueSinceAt) / 1000);
+      this.updateMatchmaking(s.players, secs);
+    } else {
+      this.queueSinceAt = 0;
+      this.mmOverlay?.classList.add('hidden');
     }
     // Phase transition announcements (server-owned clocks).
     if (this.netPrevPhase && this.netPrevPhase !== s.phase) {
@@ -745,6 +842,29 @@ export class Game {
     }
   }
 
+  /** Refresh the ranked matchmaking window (slots, timer, queued player names). */
+  private updateMatchmaking(players: { name: string; side: TeamSide }[], elapsedSec: number, needed = this.queueNeeded): void {
+    if (!this.mmOverlay || !this.mmSlots || !this.mmCount || !this.mmTimer || !this.mmList || !this.mmStatus) return;
+    this.mmOverlay.classList.remove('hidden');
+    if (this.mmSlots.children.length !== needed) {
+      this.mmSlots.innerHTML = '<span class="mm-slot"></span>'.repeat(needed);
+    }
+    if (this.mmNeededEl) this.mmNeededEl.textContent = `/${needed}`;
+    const slots = this.mmSlots.children;
+    for (let i = 0; i < slots.length; i++) slots[i].classList.toggle('filled', i < players.length);
+    this.mmCount.textContent = String(players.length);
+    const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+    const ss = String(elapsedSec % 60).padStart(2, '0');
+    this.mmTimer.textContent = `${mm}:${ss}`;
+    this.mmStatus.textContent = players.length >= needed
+      ? 'Match found — starting…'
+      : 'Real players only — ranked never fills with bots. The match starts the moment both players connect.';
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+    this.mmList.innerHTML = players.map((p, i) =>
+      `<li><span class="mm-num">${i + 1}</span><span class="mm-name">${esc(p.name)}</span><span class="mm-side">${p.side}</span></li>`,
+    ).join('');
+  }
+
   private handleNetEvent(type: string, data: Record<string, unknown>): void {
     const selfId = this.net?.sessionId ?? '';
     switch (type) {
@@ -762,6 +882,7 @@ export class Game {
         this.audio.hurt();
         break;
       case 'roundEnd': {
+        if (data.draw) { this.hud.announce('ROUND DRAW', 'THE GEM WAS NOT TAKEN — REPLAY', 2.6); this.audio.countdownTick(); break; }
         const wonRound = data.winner === this.playerRole;
         this.hud.announce(wonRound ? 'ROUND WON' : 'ROUND LOST', String(data.reason ?? '').toUpperCase(), 3);
         if (wonRound) this.audio.roundWin(); else this.audio.roundLose();
@@ -787,6 +908,21 @@ export class Game {
       case 'chat':
         this.hud.toast(`${String(data.from ?? 'OPERATOR')}: ${String(data.text ?? '')}`, true);
         break;
+      case 'queue': {
+        const count = Number(data.count ?? 0);
+        if (Number(data.needed) > 0) this.queueNeeded = Number(data.needed);
+        if (data.state === 'found') {
+          this.queueSinceAt = 0;
+          this.netOverlay?.classList.add('hidden');
+          this.mmOverlay?.classList.add('hidden');
+          this.hud.toast(`Match found — ${count}/6 players! Get ready…`, true);
+          this.audio.sensorPing();
+        } else {
+          const secs = this.queueSinceAt ? Math.floor((performance.now() - this.queueSinceAt) / 1000) : 0;
+          this.updateMatchmaking(this.netSnapshot?.players ?? [], secs);
+        }
+        break;
+      }
       case 'recovered':
         this.hud.toast('Connection recovered — match state re-synced', true);
         break;
@@ -833,7 +969,7 @@ export class Game {
   private enemies(): Bot[] { return this.bots.filter((b) => b.side !== this.playerRole); }
   private enemyOf(side: TeamSide): Bot[] { return this.bots.filter((b) => b.side !== side); }
 
-  private spawnsFor(role: TeamSide) { return role === 'ATK' ? ATTACKER_SPAWNS : DEFENDER_SPAWNS; }
+  private spawnsFor(role: TeamSide) { return role === 'ATK' ? this.mapBundle.attackerSpawns : this.mapBundle.defenderSpawns; }
 
   private resetPositionsForRound(first = false): void {
     void first;
@@ -869,8 +1005,8 @@ export class Game {
       lightsOn: true,
     };
     this.applyTerrainVisuals(true);
-    for (const b of BREACH_POINTS) this.builder.resetBreach(b.id);
-    for (const o of OBJECTIVES) this.builder.setObjectiveState(o.id, 'idle');
+    for (const b of this.mapBundle.breach) this.builder.resetBreach(b.id);
+    for (const o of this.mapBundle.objectives) this.builder.setObjectiveState(o.id, 'idle');
     this.plantedSiteId = null;
     this.detonationTimer = 0;
     // clear barriers/pucks
@@ -901,6 +1037,10 @@ export class Game {
     this.phase = 'pre_round';
     this.phaseTimer = 5;
     this.roundTimer = this.matchSettings.roundSeconds;
+    this.gemCarrierId = null;
+    this.gemPosNow = { ...this.mapBundle.gemPos };
+    this.gemChannelT = 0;
+    this.gemBotChannelT = 0;
     this.chosenSite = Math.random() < 0.5 ? 'ALPHA' : 'BRAVO';
     // Assign attacker bots: one planter to chosen site, others support other site or chosen
     const atkBots = this.bots.filter((b) => b.side === 'ATK');
@@ -916,7 +1056,7 @@ export class Game {
     this.channel = null;
     this.spectateIdx = 0;
     this.hud.spectate(null);
-    this.hud.announce(`ROUND ${this.xcore.round}`, this.playerRole === 'ATK' ? `ATTACK ${this.chosenSite === 'ALPHA' ? 'ALPHA' : 'BRAVO'} — ACTIVATE THE X-CORE` : 'DEFEND ALPHA & BRAVO', 2.8);
+    this.hud.announce(`ROUND ${this.xcore.round}`, this.gemEnabled ? 'TAKE THE MID GEM — HOLD IT TO THE BUZZER' : (this.playerRole === 'ATK' ? `ATTACK ${this.chosenSite === 'ALPHA' ? 'ALPHA' : 'BRAVO'} — ACTIVATE THE X-CORE` : 'DEFEND ALPHA & BRAVO'), 2.8);
     this.audio.roundStart();
   }
 
@@ -930,7 +1070,7 @@ export class Game {
     this.hud.announce(playerWon ? 'ROUND WON' : 'ROUND LOST', reason.toUpperCase(), 3.2);
     if (playerWon) this.audio.roundWin(); else this.audio.roundLose();
     if (winner === 'ATK' && this.plantedSiteId) {
-      const site = OBJECTIVES.find((o) => o.id === this.plantedSiteId)!;
+      const site = this.mapBundle.objectives.find((o) => o.id === this.plantedSiteId)!;
       this.effects.explosion(new THREE.Vector3(site.x, 1.4, site.z));
       this.audio.explosion();
       this.builder.setObjectiveState(site.id, 'detonated');
@@ -950,6 +1090,7 @@ export class Game {
     document.exitPointerLock?.();
     const result: MatchResult = {
       mode: this.cfg.mode,
+      ranked: this.cfg.ranked === true || this.cfg.mode === 'online',
       won: abandoned ? false : won,
       roundsFor: this.cfg.mode === 'online' && this.netSnapshot
         ? (this.playerRole === 'ATK' ? this.netSnapshot.match.atkScore : this.netSnapshot.match.defScore)
@@ -964,10 +1105,11 @@ export class Game {
     const acc = this.shotsFired > 0 ? Math.round((this.kills + this.headshots) * 0 + (this.kills / Math.max(1, this.kills + this.deaths)) * 100) : 0;
     void acc;
     const title = abandoned ? 'MATCH ABANDONED' : result.won ? 'VICTORY' : 'DEFEAT';
+    const rankNote = result.ranked ? ' · Ranked — RR updated' : ' · Classic — RR unchanged';
     const subtitle = abandoned ? 'Progress from this match was not recorded.'
       : this.isCompetitive
-        ? `Final score ${this.xcore.atkScore} — ${this.xcore.defScore} · K/D ${result.kills}/${result.deaths} · Headshots ${result.headshots} · Objectives ${result.objectivesDone}`
-        : `K/D ${result.kills}/${result.deaths} · Headshots ${result.headshots}`;
+        ? `Final score ${this.xcore.atkScore} — ${this.xcore.defScore} · K/D ${result.kills}/${result.deaths} · Headshots ${result.headshots} · Objectives ${result.objectivesDone}${rankNote}`
+        : `K/D ${result.kills}/${result.deaths} · Headshots ${result.headshots}${rankNote}`;
     this.endOverlay.innerHTML = `
       <div class="sheet" style="text-align:center">
         <div class="tag ${result.won && !abandoned ? 'orange' : 'blue'}">MATCH RESULT · ${this.cfg.mode.toUpperCase()}</div>
@@ -1088,7 +1230,7 @@ export class Game {
       const end = origin.clone().addScaledVector(dir, bestDist);
       this.effects.tracer(muzzle, end, def.pellets > 1 ? 0xffb03d : 0xffc46b);
       if (bestBot) {
-        const raw = falloffDamage(def, bestDist) * (bestHead ? def.headshotMultiplier : 1);
+        const raw = falloffDamage(def, bestDist) * (bestHead ? def.headshotMultiplier : 1) * (this.gemCarrierId === 'player' ? 1.15 : 1);
         const dealt = bestBot.applyDamage(raw);
         void dealt;
         anyHit = true;
@@ -1125,6 +1267,7 @@ export class Game {
   }
 
   private onPlayerKill(bot: Bot, weaponId: WeaponId, headshot: boolean): void {
+    if (this.gemCarrierId === bot.id) this.dropGemAt(bot.body.x, bot.body.z);
     bot.die();
     this.kills++;
     if (headshot) this.headshots++;
@@ -1163,6 +1306,7 @@ export class Game {
     if (this.playerHp <= 0) {
       this.playerHp = 0;
       this.playerAlive = false;
+      if (this.gemCarrierId === 'player') this.dropGemAt(this.player.body.x, this.player.body.z);
       this.deaths++;
       this.hud.killfeed(attacker ? attacker.name : 'HOSTILE', this.cfg.username, attacker ? attacker.weaponId : '—', false);
       this.channel = null;
@@ -1197,7 +1341,7 @@ export class Game {
   // -------------------------------------------------------------- abilities & terrain
   private nearestBreachPoint(maxDist = 3.4): string | null {
     let best: string | null = null; let bd = maxDist;
-    for (const b of BREACH_POINTS) {
+    for (const b of this.mapBundle.breach) {
       if (!this.terrain.breachIntact[b.id]) continue;
       const d = Math.hypot(b.x - this.player.body.x, b.z - this.player.body.z);
       if (d < bd) { bd = d; best = b.id; }
@@ -1234,7 +1378,7 @@ export class Game {
       if (breachId) {
         this.terrain.breachIntact[breachId] = false;
         this.builder.breach(breachId);
-        const bp = BREACH_POINTS.find((b) => b.id === breachId)!;
+        const bp = this.mapBundle.breach.find((b) => b.id === breachId)!;
         this.effects.explosion(new THREE.Vector3(bp.x, 1.5, bp.z));
         this.audio.explosion();
         this.abilityCooldown = op.cooldownSeconds;
@@ -1330,7 +1474,7 @@ export class Game {
 
   private nearestTerminal(maxDist: number): string | null {
     let best: string | null = null; let bd = maxDist;
-    for (const t of POWER_TERMINALS) {
+    for (const t of this.mapBundle.terminals) {
       const d = Math.hypot(t.x - this.player.body.x, t.z - this.player.body.z);
       if (d < bd) { bd = d; best = t.id; }
     }
@@ -1338,7 +1482,7 @@ export class Game {
   }
 
   private toggleTerminal(id: string): void {
-    const t = POWER_TERMINALS.find((x) => x.id === id)!;
+    const t = this.mapBundle.terminals.find((x) => x.id === id)!;
     this.audio.interact();
     switch (t.controls) {
       case 'door_security': case 'door_alpha': case 'door_bravo': {
@@ -1423,7 +1567,7 @@ export class Game {
     this.effects.tracer(muzzle, endPoint, bot.side === this.playerRole ? 0x8fc2ff : 0xff9a5a);
     if (hitCount === 0) return;
 
-    const perPellet = falloffDamage(def, dist) * (headshotHit ? def.headshotMultiplier : 1);
+    const perPellet = falloffDamage(def, dist) * (headshotHit ? def.headshotMultiplier : 1) * (this.gemCarrierId === bot.id ? 1.15 : 1);
     const total = perPellet * hitCount;
     this.effects.impact(endPoint, new THREE.Vector3(0, 1, 0), 0xffd27a);
     if (isPlayerTarget) {
@@ -1470,7 +1614,7 @@ export class Game {
     void dt;
     if (!this.terrain.lightsOn) return; // sensors need facility power
     const checkTeam = (observing: TeamSide, targets: { id: string; x: number; y: number; z: number; speed: number; isPlayer: boolean }[]) => {
-      for (const zone of SENSOR_ZONES) {
+      for (const zone of this.mapBundle.sensors) {
         const inZone = targets.filter((t) => Math.hypot(t.x - zone.x, t.z - zone.z) < zone.radius && t.speed > 0.8);
         if (!inZone.length) continue;
         const key = `${observing}:${zone.id}`;
@@ -1519,7 +1663,11 @@ export class Game {
   }
 
   // -------------------------------------------------------------- bot brain
-  private siteVec(siteId: 'ALPHA' | 'BRAVO') { return OBJECTIVES.find((o) => o.id === siteId)!; }
+  private siteVec(siteId: 'ALPHA' | 'BRAVO') {
+    // Duel arena has no Alpha/Bravo sites (gem logic instead) — fall back to the gem point.
+    return this.mapBundle.objectives.find((o) => o.id === siteId)
+      ?? { id: siteId, label: 'GEM', x: this.mapBundle.gemPos.x, z: this.mapBundle.gemPos.z, radius: 2 };
+  }
 
   private updateBots(dt: number, now: number): void {
     const doorOpen = (id: string) => this.terrain.doorsOpen[id as DoorId];
@@ -1571,7 +1719,11 @@ export class Game {
           for (const f of foes) { const d = Math.hypot(f.body.x - bot.body.x, f.body.z - bot.body.z); if (d < bd) { bd = d; near = f; } }
           goal = { x: near.body.x, z: near.body.z };
           mode = bd > 14 ? 'sprint' : 'walk';
-          // only move toward them if roughly knows where (spawn hunting is fine for elimination pace)
+        } else if (this.playerAlive) {
+          // 1v1 duel: the only opponent is the player.
+          const bd = Math.hypot(this.player.body.x - bot.body.x, this.player.body.z - bot.body.z);
+          goal = { x: this.player.body.x, z: this.player.body.z };
+          mode = bd > 14 ? 'sprint' : 'walk';
         } else { goal = null; mode = 'hold'; }
       }
       // investigate override (sensor/breach intel): head to zone centre for a few seconds
@@ -1615,7 +1767,7 @@ export class Game {
       // Enemy breacher blows the site breach panel mid-round once, telegraphed by sound.
       const panelId = bot.objectiveId === 'ALPHA' ? 'breach_alpha' : 'breach_bravo';
       if (this.terrain.breachIntact[panelId] && this.phase === 'active' && Math.random() < 0.5) {
-        const bp = BREACH_POINTS.find((b) => b.id === panelId)!;
+        const bp = this.mapBundle.breach.find((b) => b.id === panelId)!;
         if (Math.hypot(bp.x - bot.body.x, bp.z - bot.body.z) < 9) {
           this.terrain.breachIntact[panelId] = false;
           this.builder.breach(panelId);
@@ -1630,6 +1782,20 @@ export class Game {
   }
 
   private competitiveGoal(bot: Bot): { goal: { x: number; z: number } | null; mode: 'hold' | 'walk' | 'sprint' | 'crouch' } {
+    // GEM DUEL doctrine: race the mid gem; carrier falls back home and holds; hunter chases carrier.
+    if (this.gemEnabled) {
+      if (this.gemCarrierId === bot.id) {
+        const home = this.spawnsFor(bot.side)[1];
+        const d = Math.hypot(home.x - bot.body.x, home.z - bot.body.z);
+        return { goal: d > 2 ? { x: home.x, z: home.z } : null, mode: d > 2 ? 'sprint' : 'crouch' };
+      }
+      if (this.gemCarrierId === 'player') {
+        const d = Math.hypot(this.player.body.x - bot.body.x, this.player.body.z - bot.body.z);
+        return { goal: { x: this.player.body.x, z: this.player.body.z }, mode: d > 16 ? 'sprint' : 'walk' };
+      }
+      const gd = Math.hypot(this.gemPosNow.x - bot.body.x, this.gemPosNow.z - bot.body.z);
+      return { goal: { x: this.gemPosNow.x, z: this.gemPosNow.z }, mode: gd > 10 ? 'sprint' : 'walk' };
+    }
     const siteId = this.plantedSiteId ?? bot.objectiveId ?? this.chosenSite;
     const site = this.siteVec(siteId);
     if (bot.side === 'ATK') {
@@ -1719,12 +1885,133 @@ export class Game {
     }
   }
 
+  // -------------------------------------------------------------- GEM DUEL (mid gem logic)
+  private createGemVisual(): void {
+    const grp = new THREE.Group();
+    const pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.85, 1.05, 0.5, 20),
+      new THREE.MeshStandardMaterial({ color: 0x2c333c, roughness: 0.4, metalness: 0.85 }),
+    );
+    pedestal.position.y = 0.25;
+    grp.add(pedestal);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.045, 8, 40),
+      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0e9db8, emissiveIntensity: 1.6 }),
+    );
+    ring.rotation.x = Math.PI / 2; ring.position.y = 0.06;
+    grp.add(ring);
+    this.gemCrystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.42),
+      new THREE.MeshStandardMaterial({ color: 0x67e8f9, emissive: 0x0899c4, emissiveIntensity: 2.4, roughness: 0.15, metalness: 0.2 }),
+    );
+    this.gemCrystal.position.y = 1.05;
+    grp.add(this.gemCrystal);
+    const light = new THREE.PointLight(0x38cfef, 16, 10, 1.8);
+    light.position.y = 1.4;
+    grp.add(light);
+    grp.position.set(this.gemPosNow.x, 0, this.gemPosNow.z);
+    this.scene.add(grp);
+    this.gemGroup = grp;
+  }
+
+  private updateGemVisual(dt: number): void {
+    if (!this.gemGroup) return;
+    let gx = this.gemPosNow.x, gz = this.gemPosNow.z, gy = 0;
+    if (this.gemCarrierId === 'player') {
+      gx = this.player.body.x; gz = this.player.body.z; gy = this.player.body.y;
+    } else if (this.gemCarrierId) {
+      const bot = this.bots.find((b) => b.id === this.gemCarrierId);
+      if (bot) { gx = bot.body.x; gz = bot.body.z; gy = bot.body.y; }
+    }
+    if (!this.gemCarrierId) {
+      // free/dropped gem stays at gemPosNow (gx/gz already set)
+    } else if (this.gemCarrierId !== 'player' && !this.bots.some((b) => b.id === this.gemCarrierId)) {
+      const r = this.remotes.get(this.gemCarrierId);
+      if (r) { gx = r.cur.x; gz = r.cur.z; gy = r.cur.y; }
+    }
+    const bob = this.gemCarrierId ? 0 : Math.sin(this.elapsed * 2.2) * 0.08;
+    this.gemGroup.position.set(gx, gy + bob, gz);
+    // Pedestal stays at the drop point visually irrelevant when carried: lift whole group.
+    if (this.gemCrystal) this.gemCrystal.rotation.y += dt * 2.4;
+  }
+
+  private pickupGem(who: 'player' | 'bot' | string): void {
+    this.gemCarrierId = who;
+    this.gemChannelT = 0;
+    this.gemBotChannelT = 0;
+    if (who === 'player') {
+      this.playerArmor = Math.min(100, this.playerArmor + 50);
+      this.hud.toast('GEM SECURED — +speed, +15% damage, +50 armor. Survive to the buzzer!', true);
+      this.audio.sensorPing();
+    } else {
+      const bot = this.bots.find((b) => b.id === who);
+      if (bot) bot.armor = Math.min(100, bot.armor + 50);
+      this.hud.toast('Enemy took the GEM — hunt them down!', true);
+      this.audio.denied();
+    }
+  }
+
+  private dropGemAt(x: number, z: number): void {
+    if (!this.gemCarrierId) return;
+    this.gemCarrierId = null;
+    this.gemPosNow = { x, z };
+    this.gemChannelT = 0;
+    this.gemBotChannelT = 0;
+    this.hud.toast('GEM DROPPED', true);
+  }
+
+  /** Offline (Classic/Custom vs bot) gem pickup channels. Online pickup is server-driven. */
+  private updateGem(dt: number): void {
+    if (this.phase !== 'active') { this.gemChannelT = 0; this.gemBotChannelT = 0; return; }
+    if (this.gemCarrierId) return;
+    // Player channel (hold E near the gem)
+    if (this.playerAlive && this.player.keyDown('KeyE')) {
+      const d = Math.hypot(this.player.body.x - this.gemPosNow.x, this.player.body.z - this.gemPosNow.z);
+      if (d < 2.1) {
+        this.gemChannelT += dt;
+        this.hud.setPrompt(`<span class="key">E</span>TAKING THE GEM<div class="bar"><i style="width:${Math.min(100, (this.gemChannelT / 0.8) * 100)}%"></i></div>`);
+        if (this.gemChannelT >= 0.8) this.pickupGem('player');
+        return;
+      }
+    }
+    this.gemChannelT = 0;
+    // Bot channel
+    const bot = this.bots[0];
+    if (bot?.alive) {
+      const d = Math.hypot(bot.body.x - this.gemPosNow.x, bot.body.z - this.gemPosNow.z);
+      if (d < 2.1) {
+        this.gemBotChannelT += dt;
+        if (this.gemBotChannelT >= 0.9) this.pickupGem(bot.id);
+      } else this.gemBotChannelT = 0;
+    }
+  }
+
+  private drawRound(): void {
+    this.phase = 'round_end';
+    this.phaseTimer = 2.5;
+    this.pendingDraw = true;
+    this.channel = null;
+    this.hud.announce('ROUND DRAW', 'THE GEM WAS NOT TAKEN — REPLAY', 2.6);
+    this.audio.countdownTick();
+  }
+
   // -------------------------------------------------------------- channels (plant/defuse)
   private updateChannels(dt: number): void {
     if (this.cfg.mode === 'online') {
       // Server-owned channels: stream hold-intent while E is held near a site.
       const holdingE = this.player.keyDown('KeyE');
       if (this.playerAlive && holdingE && this.net) {
+        // GEM DUEL (online): take the mid gem (server validates distance + pickup).
+        if (this.netPhase === 'active' && !this.gemCarrierId &&
+            Math.hypot(this.player.body.x - this.gemPosNow.x, this.player.body.z - this.gemPosNow.z) < 2.2) {
+          this.hud.setPrompt('<span class="key">E</span>TAKING THE GEM…');
+          const now = performance.now();
+          if (now - this.lastInteractSentAt > 120) {
+            this.lastInteractSentAt = now;
+            this.net.send('interact', { action: 'gem', targetId: 'gem' });
+          }
+          return;
+        }
         const site = this.nearestSiteInRadius();
         const kind = site && this.netPhase === 'active' && this.playerRole === 'ATK' ? 'plant'
           : site && this.netPhase === 'planted' && this.playerRole === 'DEF' ? 'defuse' : null;
@@ -1739,6 +2026,7 @@ export class Game {
       }
       return;
     }
+    if (this.gemEnabled) { this.updateGem(dt); return; }
     if (!this.isCompetitive) return;
     // Player channel (hold E)
     const holdingE = this.player.keyDown('KeyE');
@@ -1809,7 +2097,7 @@ export class Game {
   }
 
   private nearestSiteInRadius(): { id: 'ALPHA' | 'BRAVO'; x: number; z: number; radius: number } | null {
-    for (const s of OBJECTIVES) {
+    for (const s of this.mapBundle.objectives) {
       if (Math.hypot(s.x - this.player.body.x, s.z - this.player.body.z) < s.radius) return s;
     }
     return null;
@@ -1892,6 +2180,7 @@ export class Game {
       this.updatePlayer(dt, now);
       this.updateBots(dt, now);
       if (this.cfg.mode === 'online') this.updateRemotes(dt);
+      this.updateGemVisual(dt);
       this.updateChannels(dt);
       this.updateSensors(dt);
       this.updateDummies(dt, now);
@@ -1899,7 +2188,7 @@ export class Game {
       // Briefing backdrop: slow cinematic drift down the central lane toward the reactor
       // (fixed inside the attacker spawn so the camera never clips walls/ducts).
       const drift = Math.sin(this.elapsed * 0.11);
-      this.camera.position.set(-27 + drift * 1.6, 2.1 + Math.sin(this.elapsed * 0.07) * 0.25, drift * 2.2);
+      this.camera.position.set(-this.mapBundle.widthX / 2 + 6 + drift * 1.6, 2.1 + Math.sin(this.elapsed * 0.07) * 0.25, drift * 2.2);
       this.camera.lookAt(2, 1.7, drift * 0.8);
       this.weaponView.group.visible = false;
     }
@@ -1961,7 +2250,16 @@ export class Game {
       this.roundTimer -= dt;
       if (this.roundTimer <= 0) {
         this.roundTimer = 0;
-        this.endRound('DEF', 'Time expired — site held');
+        if (this.gemEnabled) {
+          if (this.gemCarrierId === 'player') this.endRound(this.playerRole, 'Gem secured to the buzzer');
+          else if (this.gemCarrierId) {
+            const carrierBot = this.bots.find((b) => b.id === this.gemCarrierId);
+            if (carrierBot) this.endRound(carrierBot.side, 'Gem secured to the buzzer');
+            else this.drawRound();
+          } else this.drawRound();
+        } else {
+          this.endRound('DEF', 'Time expired — site held');
+        }
       }
     } else if (this.phase === 'planted') {
       this.detonationTimer -= dt;
@@ -1975,7 +2273,10 @@ export class Game {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
         const pending = this as unknown as { pendingMatchEnd?: boolean; pendingSideSwitch?: boolean };
-        if (pending.pendingMatchEnd) {
+        if (this.pendingDraw) {
+          this.pendingDraw = false;
+          this.startRound(false);
+        } else if (pending.pendingMatchEnd) {
           pending.pendingMatchEnd = false;
           this.finishMatch(this.xcore.winner === this.playerRole, false);
         } else if (pending.pendingSideSwitch) {
@@ -2008,7 +2309,7 @@ export class Game {
     const adsRequested = this.adsHeld && this.playerAlive && !frozen;
     const canSprint = !adsRequested && this.swapTimer <= 0;
     this.player.update(dt, this.frameColliders, {
-      speedFactor: def.moveSpeedFactor * (adsRequested ? 0.86 : 1),
+      speedFactor: def.moveSpeedFactor * (adsRequested ? 0.86 : 1) * (this.gemCarrierId === 'player' ? 1.15 : 1),
       canSprint, frozen: frozen || !this.playerAlive,
     });
     this.playerSpeedNow = Math.hypot(this.player.velocity.x, this.player.velocity.z);
@@ -2088,6 +2389,11 @@ export class Game {
   }
 
   private updatePrompts(): void {
+    if (this.gemEnabled && this.phase === 'active' && this.playerAlive && !this.gemCarrierId &&
+        Math.hypot(this.player.body.x - this.gemPosNow.x, this.player.body.z - this.gemPosNow.z) < 2.4) {
+      this.hud.setPrompt('<span class="key">E</span>HOLD TO TAKE THE GEM — +SPEED +DAMAGE +ARMOR');
+      return;
+    }
     let html = '';
     if (this.playerAlive && (this.phase === 'active' || this.phase === 'planted')) {
       const site = this.nearestSiteInRadius();
@@ -2095,7 +2401,7 @@ export class Game {
       if (site && this.phase === 'active' && this.playerRole === 'ATK') html = `<span class="key">E</span>HOLD TO ACTIVATE X-CORE — ${site.id}`;
       else if (site && this.phase === 'planted' && this.playerRole === 'DEF') html = `<span class="key">E</span>HOLD TO DEFUSE X-CORE — ${site.id}`;
       else if (term) {
-        const t = POWER_TERMINALS.find((x) => x.id === term)!;
+        const t = this.mapBundle.terminals.find((x) => x.id === term)!;
         html = `<span class="key">E</span>${t.hint}`;
       } else if (this.nearestBreachPoint()) {
         html = `<span class="key">Q</span>SHAPED CHARGE — BREACH PANEL IN RANGE`;
@@ -2133,7 +2439,7 @@ export class Game {
     else if (this.phase === 'active') { timer = this.roundTimer; }
     else if (this.phase === 'planted') { timer = this.detonationTimer; phaseLabel = this.plantedSiteId ? `${this.plantedSiteId} CORE` : 'CORE'; }
     else if (this.phase === 'round_end') { timer = Math.max(0, this.phaseTimer); phaseLabel = 'ROUND OVER'; }
-    else if (this.cfg.mode === 'elimination') { timer = 0; phaseLabel = 'FIRST TO 20'; }
+    else if (this.cfg.mode === 'elimination') { timer = 0; phaseLabel = `FIRST TO ${this.matchSettings.eliminationTargetKills}`; }
     else { timer = this.elapsed; phaseLabel = this.cfg.mode === 'training' ? 'TRAINING' : 'PRACTICE'; }
     // Online: round/score/timer come from the authoritative snapshot.
     if (this.cfg.mode === 'online' && this.netSnapshot) {
@@ -2143,7 +2449,12 @@ export class Game {
         : s.phase === 'round_end' ? 'ROUND OVER'
         : s.phase === 'waiting' ? 'WAITING FOR PLAYERS' : '';
       this.hud.setRoundInfo(s.match.atkScore, s.match.defScore, s.match.round, s.timer, pLabel, this.playerRole === 'ATK', s.match.inOvertime);
-      if (s.phase === 'planted') this.hud.setObjectiveStatus(`⚠ X-CORE ACTIVE — ${s.plantedSite} · ${Math.ceil(s.timer)}s`);
+      if (s.gem?.mode && s.phase === 'active') {
+        this.hud.setObjectiveStatus(s.gem.carrierId === this.net?.sessionId
+          ? '◆ GEM CARRIED BY YOU — survive to the buzzer!'
+          : s.gem.carrierId ? '◆ GEM CARRIED BY ENEMY — hunt them down!' : '◆ GEM AT MID — take it: +speed +damage +armor');
+      }
+      else if (s.phase === 'planted') this.hud.setObjectiveStatus(`⚠ X-CORE ACTIVE — ${s.plantedSite} · ${Math.ceil(s.timer)}s`);
       else if (s.phase === 'active') this.hud.setObjectiveStatus(this.playerRole === 'ATK' ? 'ACTIVATE ALPHA OR BRAVO' : 'PROTECT ALPHA & BRAVO');
       else if (s.phase === 'waiting') this.hud.setObjectiveStatus('WAITING FOR OPPONENTS — MOVE TO TEST SYNC');
       else this.hud.setObjectiveStatus('');
@@ -2152,7 +2463,11 @@ export class Game {
     const defScore = this.isCompetitive ? this.xcore.defScore : this.eliminationKills.DEF;
     this.hud.setRoundInfo(atkScore, defScore, this.isCompetitive ? this.xcore.round : 1, timer, phaseLabel, this.playerRole === 'ATK', this.xcore.inOvertime);
     // objective status line
-    if (this.isCompetitive) {
+    if (this.gemEnabled) {
+      if (this.gemCarrierId === 'player') this.hud.setObjectiveStatus('◆ GEM CARRIED BY YOU — survive to the buzzer to win the round');
+      else if (this.gemCarrierId) this.hud.setObjectiveStatus('◆ GEM CARRIED BY ENEMY — hunt them down!');
+      else this.hud.setObjectiveStatus('◆ GEM AT MID — take it: +speed +damage +armor');
+    } else if (this.isCompetitive) {
       if (this.phase === 'planted' && this.plantedSiteId) this.hud.setObjectiveStatus(`⚠ X-CORE ACTIVE — ${this.plantedSiteId} · ${Math.ceil(this.detonationTimer)}s`);
       else if (this.phase === 'active') this.hud.setObjectiveStatus(this.playerRole === 'ATK' ? `ACTIVATE ALPHA OR BRAVO · TEAM TARGET: ${this.chosenSite}` : 'PROTECT ALPHA & BRAVO');
       else this.hud.setObjectiveStatus('');
@@ -2203,7 +2518,7 @@ export class Game {
     });
     this.hud.update(dt);
     if (this.playerAlive) this.hud.spectate(null);
-    void STATIC_COLLIDERS;
+    // (colliders/objectives come from this.mapBundle)
   }
 
   dispose(): void {

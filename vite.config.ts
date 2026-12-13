@@ -6,6 +6,7 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   base: './',
+  envDir: rootDir,
   root: path.resolve(rootDir, 'apps/client'),
   resolve: {
     alias: {

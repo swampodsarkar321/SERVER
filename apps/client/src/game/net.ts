@@ -25,6 +25,12 @@ export interface NetJoinOptions {
   secondary: string;
   operator: string;
   placement?: boolean;
+  /** Ranked queue: server waits for both real players (1v1, no bots) before starting. */
+  ranked?: boolean;
+  /** Map bundle id on the server: 'duel' (1v1 compact) or 'blacksite'. */
+  map?: string;
+  /** Mid-gem duel logic on the server (pickup/benefits/buzzer win). */
+  gem?: boolean;
 }
 
 const TOKEN_KEY = 'arena-x-recover-token';
@@ -111,7 +117,7 @@ export class NetClient {
    * and the response only arrives once the process is up (~50s on Render free).
    */
   async wakeServer(timeoutMs = 60000): Promise<boolean> {
-    this.setStatus('waking', 'Server ghumacche — wake kora hocche… (free host e ~50s lagte pare)');
+    this.setStatus('waking', 'Server is asleep — waking it up… (free-tier hosts can take ~50s)');
     const controller = new AbortController();
     this.abortController = controller;
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -134,7 +140,7 @@ export class NetClient {
     this.setStatus('waking', 'Server wake check…');
     await this.wakeServer();
     if (this.destroyed) throw new Error('Connection cancelled by player');
-    this.setStatus('connecting', 'Authoritative server e connect hocche…');
+    this.setStatus('connecting', 'Connecting to the authoritative server…');
     this.client = new Client(this.endpoint);
     const room = await this.joinWithRecoveryLadder(options);
     this.attachRoom(room);
@@ -155,14 +161,14 @@ export class NetClient {
     if (stored?.roomId) {
       try {
         const room = await withTimeout(
-          client.joinById(stored.roomId, { ...options, recoverToken: this.recoverToken, allowPartialStart: true }),
+          client.joinById(stored.roomId, { ...options, recoverToken: this.recoverToken, allowPartialStart: options.ranked ? false : true }),
           20000, 'Room rejoin',
         );
         return room;
       } catch { /* server restarted / room gone → create fresh below */ }
     }
     return withTimeout(
-      client.joinOrCreate('xcore', { ...options, recoverToken: this.recoverToken, allowPartialStart: true }),
+      client.joinOrCreate('xcore', { ...options, recoverToken: this.recoverToken, allowPartialStart: options.ranked ? false : true }),
       30000, 'Room join',
     );
   }
@@ -179,7 +185,7 @@ export class NetClient {
       persist();
       this.onSnapshot?.(snap);
     });
-    for (const type of ['hit', 'kill', 'damageTaken', 'roundEnd', 'matchEnd', 'terrainSync', 'sensorPing', 'system', 'chat']) {
+    for (const type of ['hit', 'kill', 'damageTaken', 'roundEnd', 'matchEnd', 'terrainSync', 'sensorPing', 'system', 'chat', 'queue']) {
       room.onMessage(type, (data: unknown) => this.onEvent?.(type, data));
     }
     room.onLeave((code: number) => {
@@ -216,7 +222,7 @@ export class NetClient {
           console.warn(`[net] recovery attempt ${attempt + 1} failed:`, e);
         }
       }
-      this.setStatus('failed', 'Server e reach kora jacche na — match theke beriye offline practice try koro.');
+      this.setStatus('failed', 'Could not reach the server — returning to menu. Try Classic Match offline.');
       this.onEvent?.('connectionFailed', {});
     } finally {
       this.reconnecting = false;

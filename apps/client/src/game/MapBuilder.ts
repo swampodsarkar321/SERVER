@@ -1,8 +1,5 @@
 import * as THREE from 'three';
-import {
-  STATIC_COLLIDERS, DOORS, BREACH_POINTS, DYNAMIC_COVER, POWER_TERMINALS,
-  SENSOR_ZONES, OBJECTIVES, MAP,
-} from '@shared/mapConfig.js';
+import { BLACKSITE_BUNDLE, type MapBundle } from '@shared/mapBundles.js';
 import type { BoxCollider, DoorId, GraphicsQuality } from '@shared/types.js';
 
 /** Static colliders that are actually breach panels (rendered + collided dynamically). */
@@ -140,25 +137,28 @@ export class MapBuilder {
   private lightsOnState = true;
   private time = 0;
 
-  constructor(quality: GraphicsQuality) {
+  readonly bundle: MapBundle;
+
+  constructor(quality: GraphicsQuality, bundle: MapBundle = BLACKSITE_BUNDLE) {
+    this.bundle = bundle;
     this.build(quality);
   }
 
   /** Static colliders actually used for physics (breach duplicates excluded). */
   staticColliders(): BoxCollider[] {
-    return STATIC_COLLIDERS.filter((c) => !BREACH_STATIC_IDS.has(c.id));
+    return this.bundle.colliders.filter((c) => !BREACH_STATIC_IDS.has(c.id));
   }
 
   /** Colliders for dynamic entities under the given state. Called per-physics-step by the game. */
   dynamicColliders(state: TerrainVisualState, extras: readonly BoxCollider[] = []): BoxCollider[] {
     const out: BoxCollider[] = [];
-    for (const d of DOORS) {
+    for (const d of this.bundle.doors) {
       if (!state.doorsOpen[d.id]) out.push({ id: d.id, x: d.x, z: d.z, w: d.w, d: d.d, y0: 0, y1: d.h, material: 'metal', solid: true });
     }
-    for (const b of BREACH_POINTS) {
+    for (const b of this.bundle.breach) {
       if (state.breachIntact[b.id]) out.push({ id: b.id, x: b.x, z: b.z, w: b.w, d: b.d, y0: 0, y1: b.h, material: 'hazard', solid: true });
     }
-    for (const c of DYNAMIC_COVER) {
+    for (const c of this.bundle.covers) {
       if (state.coverRaised[c.id]) out.push({ id: `cover_${c.id}`, x: c.x, z: c.z, w: c.w, d: c.d, y0: 0, y1: c.raisedHeight, material: 'metal', solid: true });
     }
     for (const e of extras) out.push(e);
@@ -167,6 +167,7 @@ export class MapBuilder {
 
   // ------------------------------------------------------------------ build
   private build(quality: GraphicsQuality): void {
+    const B = this.bundle;
     const ts = quality === 'LOW' ? 256 : 512;
     const concreteTex = canvasTexture(ts, (g, s) => {
       const rand = seededRand(1234);
@@ -257,26 +258,30 @@ export class MapBuilder {
     const stainMat = new THREE.MeshBasicMaterial({ map: stainAlphaTexture(), transparent: true, opacity: 0.55, depthWrite: false });
 
     // Floor & ceiling
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(MAP.widthX + 2, MAP.lengthZ + 2), new THREE.MeshStandardMaterial({ map: floorTex, bumpMap: floorTex, bumpScale: 0.025, roughness: 0.46, metalness: 0.62, envMapIntensity: 0.75 }));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(B.widthX + 2, B.lengthZ + 2), new THREE.MeshStandardMaterial({ map: floorTex, bumpMap: floorTex, bumpScale: 0.025, roughness: 0.46, metalness: 0.62, envMapIntensity: 0.75 }));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.group.add(floor);
 
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(MAP.widthX + 2, MAP.lengthZ + 2), new THREE.MeshStandardMaterial({ map: concreteTex, bumpMap: concreteTex, bumpScale: 0.04, color: 0x646c74, roughness: 0.95, metalness: 0.25, envMapIntensity: 0.25 }));
-    ceil.rotation.x = Math.PI / 2; ceil.position.y = MAP.height; this.group.add(ceil);
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(B.widthX + 2, B.lengthZ + 2), new THREE.MeshStandardMaterial({ map: concreteTex, bumpMap: concreteTex, bumpScale: 0.04, color: 0x646c74, roughness: 0.95, metalness: 0.25, envMapIntensity: 0.25 }));
+    ceil.rotation.x = Math.PI / 2; ceil.position.y = B.height; this.group.add(ceil);
     // Ceiling beams + service ducts
-    const beamGeo = new THREE.BoxGeometry(1, 0.7, MAP.lengthZ);
-    const beams = new THREE.InstancedMesh(beamGeo, darkMetalMat, 9);
+    const beamGeo = new THREE.BoxGeometry(1, 0.7, B.lengthZ);
+    const beamCount = Math.max(3, Math.round(B.widthX / 8) + 1);
+    const beams = new THREE.InstancedMesh(beamGeo, darkMetalMat, beamCount);
     const m4 = new THREE.Matrix4();
-    for (let i = 0; i < 9; i++) { m4.makeTranslation(-32 + i * 8, MAP.height - 0.4, 0); beams.setMatrixAt(i, m4); }
+    for (let i = 0; i < beamCount; i++) {
+      const bx = beamCount > 1 ? -B.widthX / 2 + 4 + (i * (B.widthX - 8)) / (beamCount - 1) : 0;
+      m4.makeTranslation(bx, B.height - 0.4, 0); beams.setMatrixAt(i, m4);
+    }
     this.group.add(beams);
-    for (const z of [-18, 0, 18]) {
-      const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, MAP.widthX - 4, 12), metalMat);
-      duct.rotation.z = Math.PI / 2; duct.position.set(0, MAP.height - 1.1, z); this.group.add(duct);
-      const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, MAP.widthX - 4, 10), darkMetalMat);
-      pipe2.rotation.z = Math.PI / 2; pipe2.position.set(0, MAP.height - 1.7, z + 0.9); this.group.add(pipe2);
+    for (const z of [-B.lengthZ * 0.28, 0, B.lengthZ * 0.28]) {
+      const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, B.widthX - 4, 12), metalMat);
+      duct.rotation.z = Math.PI / 2; duct.position.set(0, B.height - 1.1, z); this.group.add(duct);
+      const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, B.widthX - 4, 10), darkMetalMat);
+      pipe2.rotation.z = Math.PI / 2; pipe2.position.set(0, B.height - 1.7, z + 0.9); this.group.add(pipe2);
     }
 
     // Static collider geometry
-    for (const c of STATIC_COLLIDERS) {
+    for (const c of B.colliders) {
       if (BREACH_STATIC_IDS.has(c.id)) continue; // rendered as breach panel below
       if (c.material === 'reactor') continue;    // custom cylindrical reactor below
       const h = c.y1 - c.y0;
@@ -326,7 +331,8 @@ export class MapBuilder {
       }
     }
 
-    // ---- Reactor (centrepiece) ----
+    // ---- Reactor (centrepiece, BLACKSITE only — duel centre stays open for the GEM) ----
+    if (B.id !== 'duel') {
     const reactor = new THREE.Group();
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.4, metalness: 0.9 });
     const base = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.5, 0.8, 24), frameMat); base.position.y = 0.4; reactor.add(base);
@@ -348,6 +354,7 @@ export class MapBuilder {
     const reactorLight = new THREE.PointLight(0xff8a3d, 60, 22, 1.8); reactorLight.position.set(0, 3.2, 0); this.group.add(reactorLight);
     this.pointLights.push(reactorLight);
     this.reactorLightRef = reactorLight;
+    }
 
     // ---- Lane floor markings + spawn pads ----
     const stripeMat = (color: number, op = 0.85) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op });
@@ -355,14 +362,15 @@ export class MapBuilder {
       const s = new THREE.Mesh(new THREE.PlaneGeometry(w, d), stripeMat(color));
       s.rotation.x = -Math.PI / 2; s.rotation.z = rotY; s.position.set(x, 0.02, z); this.group.add(s);
     };
-    addStripe(30, 0.5, -12, -18, 0xff7a1a); addStripe(30, 0.5, -12, 18, 0xff7a1a);
-    addStripe(0.5, 40, -18, 0, 0x4da3ff); addStripe(0.5, 30, 20, 0, 0xffcf3d);
-    addStripe(6, 0.7, -33, 0, 0xff7a1a); addStripe(6, 0.7, 33, 0, 0x4da3ff);
+    const MS = B.widthX / 72;
+    addStripe(30 * MS, 0.5, -12 * MS, -18 * MS, 0xff7a1a); addStripe(30 * MS, 0.5, -12 * MS, 18 * MS, 0xff7a1a);
+    addStripe(0.5, 40 * MS, -18 * MS, 0, 0x4da3ff); addStripe(0.5, 30 * MS, 20 * MS, 0, 0xffcf3d);
+    addStripe(6, 0.7, -33 * MS, 0, 0xff7a1a); addStripe(6, 0.7, 33 * MS, 0, 0x4da3ff);
 
     // ---- Doors ----
     const doorMat = new THREE.MeshStandardMaterial({ color: 0x707a85, roughness: 0.38, metalness: 0.9, bumpMap: floorTex, bumpScale: 0.008, envMapIntensity: 0.85 });
     const doorGlowMat = new THREE.MeshStandardMaterial({ color: 0x33ff88, emissive: 0x1fae5c, emissiveIntensity: 1.6 });
-    for (const d of DOORS) {
+    for (const d of this.bundle.doors) {
       const grp = new THREE.Group();
       const panel = new THREE.Mesh(new THREE.BoxGeometry(d.w + 0.12, d.h, d.d), doorMat);
       panel.position.set(d.x, d.h / 2, d.z); panel.castShadow = quality !== 'LOW';
@@ -383,7 +391,7 @@ export class MapBuilder {
     }
 
     // ---- Breach panels ----
-    for (const b of BREACH_POINTS) {
+    for (const b of this.bundle.breach) {
       const grp = new THREE.Group();
       const panel = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), hazardMat);
       panel.position.set(b.x, b.h / 2, b.z); panel.castShadow = quality !== 'LOW'; grp.add(panel);
@@ -402,7 +410,7 @@ export class MapBuilder {
 
     // ---- Dynamic cover ----
     const coverMat = new THREE.MeshStandardMaterial({ color: 0x5a626d, roughness: 0.45, metalness: 0.85, bumpMap: floorTex, bumpScale: 0.008, envMapIntensity: 0.7 });
-    for (const c of DYNAMIC_COVER) {
+    for (const c of this.bundle.covers) {
       const basePlate = new THREE.Mesh(new THREE.BoxGeometry(c.w, 0.18, c.d + 0.3), darkMetalMat);
       basePlate.position.set(c.x, 0.09, c.z); this.group.add(basePlate);
       const panel = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.raisedHeight, c.d), coverMat);
@@ -421,7 +429,7 @@ export class MapBuilder {
       g.font = '15px monospace'; g.fillStyle = '#1f7a4d';
       for (let i = 0; i < 9; i++) g.fillText(`> SYS.CHECK ${i} ... OK`, 16, 70 + i * 20);
     });
-    for (const t of POWER_TERMINALS) {
+    for (const t of B.terminals) {
       const grp = new THREE.Group(); grp.position.set(t.x, 0, t.z);
       const ped = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.15, 0.55), darkMetalMat); ped.position.y = 0.58; grp.add(ped);
       const scrMat = new THREE.MeshStandardMaterial({ map: screenTex, emissive: 0x2bd67f, emissiveMap: screenTex, emissiveIntensity: 0.9, roughness: 0.4 });
@@ -436,7 +444,7 @@ export class MapBuilder {
     }
 
     // ---- Objective devices ----
-    for (const o of OBJECTIVES) {
+    for (const o of B.objectives) {
       const grp = new THREE.Group(); grp.position.set(o.x, 0, o.z);
       const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.14, 28), new THREE.MeshStandardMaterial({ color: 0x2b3038, roughness: 0.5, metalness: 0.7 }));
       pad.position.y = 0.07; grp.add(pad);
@@ -456,7 +464,7 @@ export class MapBuilder {
     }
 
     // ---- Sensors (decorative hardware; logic lives in Game) ----
-    for (const s of SENSOR_ZONES) {
+    for (const s of B.sensors) {
       const grp = new THREE.Group(); grp.position.set(s.x, 3.1, s.z);
       const box = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.7), darkMetalMat); grp.add(box);
       const dome = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), glassMat);
@@ -467,8 +475,8 @@ export class MapBuilder {
       ring.rotation.x = Math.PI / 2; ring.position.y = -3.0; grp.add(ring);
       this.sensorMeshes.set(s.id, { led: ledMat, ring, pulse: 0 });
       this.group.add(grp);
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, MAP.height - 3.1, 8), darkMetalMat);
-      rod.position.set(s.x, (MAP.height + 3.1) / 2, s.z); this.group.add(rod);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, B.height - 3.1, 8), darkMetalMat);
+      rod.position.set(s.x, (B.height + 3.1) / 2, s.z); this.group.add(rod);
     }
 
     // ---- Consoles, barrels, signage (decorative dressing against walls) ----
@@ -478,7 +486,9 @@ export class MapBuilder {
     this.ambient = new THREE.AmbientLight(0x8fa3b8, 0.34);
     this.hemi = new THREE.HemisphereLight(0xbfd4e6, 0x2a241c, 0.3);
     this.group.add(this.ambient, this.hemi);
-    const lightSpots: [number, number][] = [[-25, -18], [-25, 18], [-12, 0], [0, -19], [0, 19], [14, -19], [14, 19], [25, 0], [33, 0], [-12, -26], [6, -21], [2, 21]];
+    const lightSpots: [number, number][] = B.id === 'duel'
+      ? [[-12, -9], [-12, 9], [-6, 0], [0, -9], [0, 9], [7, -9], [7, 9], [12, 0], [16, 0], [-6, -13], [3, -10], [1, 10]]
+      : [[-25, -18], [-25, 18], [-12, 0], [0, -19], [0, 19], [14, -19], [14, 19], [25, 0], [33, 0], [-12, -26], [6, -21], [2, 21]];
     const stripGeo = new THREE.BoxGeometry(3.2, 0.12, 0.5);
     const shaftBaseOpacity = quality === 'HIGH' ? 0.075 : 0.05;
     // Vertical alpha gradient so shafts dissolve into the air instead of ending in a hard cone edge.
@@ -492,10 +502,10 @@ export class MapBuilder {
     })();
     for (const [lx, lz] of lightSpots) {
       const mat = new THREE.MeshStandardMaterial({ color: 0xdfe9f2, emissive: 0xcfe4ff, emissiveIntensity: 2.2 });
-      const strip = new THREE.Mesh(stripGeo, mat); strip.position.set(lx, MAP.height - 0.85, lz); this.group.add(strip);
+      const strip = new THREE.Mesh(stripGeo, mat); strip.position.set(lx, B.height - 0.85, lz); this.group.add(strip);
       this.stripMats.push(mat);
       const pl = new THREE.PointLight(0xdcecf5, 26, 19, 1.7);
-      pl.position.set(lx, MAP.height - 1.4, lz);
+      pl.position.set(lx, B.height - 1.4, lz);
       if (quality === 'HIGH' && (lx === -12 || lx === 25)) { pl.castShadow = true; pl.shadow.mapSize.set(1024, 1024); pl.shadow.bias = -0.004; }
       this.group.add(pl);
       this.pointLights.push(pl);
@@ -509,7 +519,7 @@ export class MapBuilder {
         });
         shaftMat.userData.baseOpacity = shaftBaseOpacity;
         const shaft = new THREE.Mesh(new THREE.ConeGeometry(1.15, 6.4, 20, 1, true), shaftMat);
-        shaft.position.set(lx, MAP.height - 0.85 - 3.2, lz);
+        shaft.position.set(lx, B.height - 0.85 - 3.2, lz);
         shaft.renderOrder = 4;
         this.group.add(shaft);
         this.shaftMats.push(shaftMat);
@@ -539,13 +549,14 @@ export class MapBuilder {
       this.group.add(this.dust);
     }
     // Emergency reds above objective rooms
-    for (const o of OBJECTIVES) {
+    for (const o of B.objectives) {
       const em = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshStandardMaterial({ color: 0xff2a1e, emissive: 0xff2010, emissiveIntensity: 2.4 }));
-      em.position.set(o.x, MAP.height - 1.2, o.z); this.group.add(em);
+      em.position.set(o.x, B.height - 1.2, o.z); this.group.add(em);
     }
   }
 
   private addDressing(quality: GraphicsQuality, glassMat: THREE.Material, darkMetalMat: THREE.Material): void {
+    if (this.bundle.id === 'duel') return; // compact duel arena: dressing positions are BLACKSITE-tuned
     const barrelMat = new THREE.MeshStandardMaterial({ color: 0x5d6b4f, roughness: 0.6, metalness: 0.5 });
     const barrel = (x: number, z: number) => {
       const b = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.15, 14), barrelMat);
@@ -555,8 +566,7 @@ export class MapBuilder {
         rib.rotation.x = Math.PI / 2; rib.position.set(x, y, z); this.group.add(rib);
       }
     };
-    barrel(-34.6, -12); barrel(-34.6, -11); barrel(-34.6, 12); barrel(34.6, -12); barrel(34.6, 12);
-    barrel(11, -26.8); barrel(-16.4, -30.8); barrel(-16.4, 30.8); barrel(30.8, -26.8); barrel(30.8, 26.8);
+    barrel(-34.6, -12); barrel(34.6, 12); barrel(11, -26.8); barrel(-16.4, 30.8);
 
     const signTex = (text: string, color: string) => canvasTexture(512, (g, s) => {
       g.fillStyle = '#101318'; g.fillRect(0, 0, s, s / 3);
@@ -603,7 +613,9 @@ export class MapBuilder {
     consoleAt(5, -27.2, 0); consoleAt(8.5, -27.2, 0); consoleAt(2, 27.2, Math.PI); consoleAt(-2.5, 27.2, Math.PI);
     consoleAt(-35.4, -6, Math.PI / 2); consoleAt(35.4, 6, -Math.PI / 2);
 
-    // ---- Extra industrial dressing (cables, vents, junction boxes, sandbags, oil) ----
+    // Extra dressing removed for a cleaner map (cables/sandbags/oil/junction clutter cut).
+    return;
+    // ---- Extra industrial dressing (disabled) ----
     const rubberMat = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.92, metalness: 0.05 });
     const cableRun = (pts: [number, number][]): void => {
       const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0.05, z)));
@@ -752,7 +764,7 @@ export class MapBuilder {
       if (Math.abs(c.target - c.t) < 0.002) c.t = c.target;
       c.panel.position.y = c.loweredY + (c.raisedY - c.loweredY) * c.t;
     }
-    this.reactorCoreMat.emissiveIntensity = 2.2 + Math.sin(this.time * 2.4) * 0.5;
+    if (this.reactorCoreMat) this.reactorCoreMat.emissiveIntensity = 2.2 + Math.sin(this.time * 2.4) * 0.5;
     if (this.reactorLightRef) this.reactorLightRef.intensity = 56 + Math.sin(this.time * 2.4) * 11;
     // Faulty south-lane fitting: random dropouts with fast buzzing recovery.
     if (this.faultyLight && this.faultyMat && this.lightsOnState) {

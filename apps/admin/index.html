@@ -5,76 +5,379 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>ARENA X — Admin Console</title>
 <style>
-  :root{--bg:#0b0d10;--panel:#151a20;--line:#2a3038;--text:#e8ecf1;--dim:#9aa3ad;--orange:#ff7a1a;--blue:#4da3ff;--red:#ff4747}
+  :root{--bg:#0b0d10;--panel:#151a20;--line:#2a3038;--line2:#39414c;--text:#e8ecf1;--dim:#9aa3ad;--faint:#5f6a75;--orange:#ff7a1a;--red:#ff4655;--green:#39d98a;--blue:#4da3ff}
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:var(--bg);color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif;padding:22px}
   h1{font-size:22px;letter-spacing:3px} h1 span{color:var(--orange)}
-  .sub{color:var(--dim);font-size:13px;margin:4px 0 18px}
-  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-  input{background:#0d1014;border:1px solid var(--line);color:#fff;padding:9px 11px}
-  button{background:#1d232c;border:1px solid #39414c;color:#fff;padding:9px 16px;font-weight:700;letter-spacing:1px;cursor:pointer}
+  .sub{color:var(--dim);font-size:13px;margin:4px 0 14px;line-height:1.6}
+  .pills{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .pill{display:inline-flex;gap:7px;align-items:center;padding:6px 12px;border:1px solid var(--line2);background:var(--panel);font-size:12px;font-weight:600}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+  .dot.off{background:#ff4747;box-shadow:0 0 8px #ff4747}
+  .dot.wait{background:#ffb03d;box-shadow:0 0 8px #ffb03d}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+  input,select{background:#0d1014;border:1px solid var(--line);color:#fff;padding:9px 11px}
+  button{background:#1d232c;border:1px solid var(--line2);color:#fff;padding:9px 14px;font-weight:700;letter-spacing:1px;cursor:pointer;font-size:12px}
   button:hover{border-color:var(--orange)}
+  button.act-ban{background:#3a1414;border-color:#7a2b2b} button.act-ban:hover{border-color:#ff4747}
+  button.act-ok{background:#12301f;border-color:#1d5c3d}
+  button.small{padding:5px 9px;font-size:11px}
+  .tabs{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+  .tabs button{padding:10px 18px;font-size:13px}
+  .tabs button.on{background:linear-gradient(180deg,#ff8a2a,#f2620f);color:#14100a;border-color:#ff8a2a}
   .cards{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
-  .card{background:var(--panel);border:1px solid var(--line);padding:14px 18px;min-width:140px}
-  .card .v{font-size:28px;font-weight:700}.card .k{font-size:10px;letter-spacing:2px;color:var(--dim)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  @media(max-width:900px){.grid{grid-template-columns:1fr}}
-  .panel{background:var(--panel);border:1px solid var(--line);padding:16px}
-  .panel h3{font-size:13px;letter-spacing:2px;margin-bottom:10px;color:var(--dim)}
-  table{width:100%;border-collapse:collapse;font-size:12px;font-family:monospace}
-  td,th{padding:6px 8px;border-bottom:1px solid #222832;text-align:left}
+  .card{background:var(--panel);border:1px solid var(--line);padding:14px 18px;min-width:150px}
+  .card .v{font-size:26px;font-weight:700}.card .k{font-size:10px;letter-spacing:2px;color:var(--faint)}
+  .panel{background:var(--panel);border:1px solid var(--line);padding:16px;margin-bottom:14px}
+  .panel h3{font-size:13px;letter-spacing:2px;margin-bottom:12px;color:var(--dim)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-family:monospace}
+  td,th{padding:7px 8px;border-bottom:1px solid #222832;text-align:left;vertical-align:middle}
+  th{color:var(--faint);font-size:10px;letter-spacing:1.5px}
+  .tag{font-size:10px;padding:2px 7px;border:1px solid var(--line2);color:var(--dim)}
+  .tag.banned{color:#ff9c9c;border-color:#7a2b2b}
+  .tag.ok{color:var(--green);border-color:#1d5c3d}
   .err{background:#331416;border:1px solid #7a2b2b;color:#ffb4b4;padding:10px 12px;margin-bottom:12px;display:none}
-  .mut{color:var(--dim);font-size:12px;line-height:1.6}
+  .okmsg{background:#12301f;border:1px solid #1d5c3d;color:#b8ffd9;padding:10px 12px;margin-bottom:12px;display:none}
+  .mut{color:var(--dim);font-size:12px;line-height:1.65}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .formrow{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .formrow input,.formrow select{flex:1;min-width:130px}
+  label.chk{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:13px;cursor:pointer}
+  label.chk input{accent-color:var(--orange)}
+  a{color:var(--orange)}
+  .hidden{display:none!important}
 </style>
 </head>
 <body>
   <h1>ARENA <span>X</span> ADMIN</h1>
-  <p class="sub">SRS / Sairah Labs operations console. Stats come from the API server (<span id="api-base"></span>). Never enter a production admin token on an untrusted network.</p>
+  <p class="sub">Console connected to the game via <b>Firebase Realtime Database</b> (players, presence, events, tournaments) and to the deployed <b>game server</b> (health / wake). Passcode only gates this UI in the prototype build — protect the route at your edge in production.</p>
+  <div class="pills">
+    <span class="pill"><span class="dot wait" id="dot-firebase"></span><span id="pill-firebase">FIREBASE: …</span></span>
+    <span class="pill"><span class="dot wait" id="dot-server"></span><span id="pill-server">GAME SERVER: …</span></span>
+    <span class="pill"><span class="dot wait" id="dot-api"></span><span id="pill-api">API: …</span></span>
+    <span class="pill" id="pill-presence">ONLINE: —</span>
+  </div>
   <div class="bar">
-    <input id="api-url" value="http://localhost:3001" style="width:230px" />
-    <input id="admin-token" type="password" placeholder="ADMIN_TOKEN" style="width:240px" />
-    <button id="load-btn">LOAD STATS</button>
+    <input id="admin-pass" type="password" placeholder="Admin passcode" style="width:210px" />
+    <button id="unlock-btn">UNLOCK</button>
+    <span class="mut" id="lock-state">Locked — enter passcode to manage players/events.</span>
   </div>
   <div class="err" id="err"></div>
-  <div class="cards" id="cards"></div>
-  <div class="grid">
-    <div class="panel"><h3>LEADERBOARD TOP 10</h3><div id="lb"><p class="mut">Load stats to populate.</p></div></div>
-    <div class="panel"><h3>RECENT MATCHES</h3><div id="matches"><p class="mut">—</p></div></div>
-    <div class="panel"><h3>PENDING REPORTS</h3><div id="reports"><p class="mut">—</p></div></div>
-    <div class="panel"><h3>OPERATIONS</h3>
-      <p class="mut">Tournament results are verified by the host or an admin through <span style="font-family:monospace">POST /tournaments/:id/report</span> with header <span style="font-family:monospace">x-admin-token</span>. Suspicious-behaviour logs from the game server (invalid inputs, rate violations) print to the game-server console — ship those logs to your platform log aggregator in production.</p>
+  <div class="okmsg" id="okmsg"></div>
+
+  <div id="admin-body" class="hidden">
+    <div class="tabs">
+      <button data-tab="players" class="on">PLAYERS</button>
+      <button data-tab="server">SERVER</button>
+      <button data-tab="events">EVENTS</button>
+      <button data-tab="tournaments">OFFICIAL TOURNAMENTS</button>
     </div>
+
+    <section id="tab-players">
+      <div class="bar">
+        <input id="player-search" placeholder="Search username…" style="flex:1;min-width:180px" />
+        <button id="reload-players">⟳ RELOAD PLAYERS</button>
+      </div>
+      <div class="panel">
+        <h3>ALL PLAYERS (FIREBASE)</h3>
+        <div id="players-wrap"><p class="mut">Loading players…</p></div>
+      </div>
+      <div class="panel" id="player-detail-panel" class="hidden" style="display:none">
+        <h3>PLAYER DETAIL</h3>
+        <div id="player-detail"><p class="mut">Select VIEW on a player.</p></div>
+      </div>
+    </section>
+
+    <section id="tab-server" class="hidden">
+      <div class="cards">
+        <div class="card"><div class="v" id="srv-status">—</div><div class="k">GAME SERVER</div></div>
+        <div class="card"><div class="v" id="srv-uptime">—</div><div class="k">UPTIME (SEC)</div></div>
+        <div class="card"><div class="v" id="api-status">—</div><div class="k">API SERVER</div></div>
+        <div class="card"><div class="v" id="srv-lastping">—</div><div class="k">LAST PING</div></div>
+      </div>
+      <div class="panel">
+        <h3>SERVER ACTIONS — KEEP AWAKE</h3>
+        <p class="mut">Free-tier hosts (Render) sleep after ~15 min idle. Wake now sends a health request (takes ~50s while waking). Keep-alive pings periodically while this tab stays open; the GitHub Actions health-check (every 10 min) is the always-on safety net.</p>
+        <div class="bar" style="margin-top:12px">
+          <button id="wake-game">WAKE GAME SERVER</button>
+          <button id="wake-api">WAKE API</button>
+          <label class="chk"><input type="checkbox" id="keepalive" /> Keep-alive ping every 4 min (this tab)</label>
+          <button id="refresh-server">REFRESH STATUS</button>
+        </div>
+        <div class="formrow">
+          <input id="game-url" value="https://server-oi1j.onrender.com" title="Game server base URL" />
+          <input id="api-url" value="http://localhost:3001" title="API base URL" />
+        </div>
+        <p class="mut">Dashboards: <a href="https://dashboard.render.com" target="_blank" rel="noopener">Render Console</a> · <a href="https://github.com/swampodsarkar321/SERVER" target="_blank" rel="noopener">SERVER repo</a> · Firebase: <a href="https://console.firebase.google.com" target="_blank" rel="noopener">Firebase Console</a> (Realtime Database → Rules: paste <span style="font-family:monospace">database/firebase.rules.json</span> from the game repo).</p>
+      </div>
+    </section>
+
+    <section id="tab-events" class="hidden">
+      <div class="panel">
+        <h3>ADD EVENT (shown in game menu)</h3>
+        <div class="formrow">
+          <input id="ev-title" placeholder="Event title" />
+          <input id="ev-date" placeholder="Date (e.g. 2026-12-20)" />
+          <input id="ev-reward" placeholder="Reward (e.g. 500 CR)" />
+        </div>
+        <div class="formrow"><input id="ev-desc" placeholder="Short description" /><button id="ev-add" class="act-ok">ADD EVENT</button></div>
+      </div>
+      <div class="panel"><h3>CURRENT EVENTS</h3><div id="events-list"><p class="mut">Loading…</p></div></div>
+    </section>
+
+    <section id="tab-tournaments" class="hidden">
+      <div class="panel">
+        <h3>ADD OFFICIAL TOURNAMENT</h3>
+        <div class="formrow">
+          <input id="tn-name" placeholder="Tournament name" />
+          <select id="tn-format"><option>1v1 Single Elimination</option><option>1v1 Double Elimination</option><option>1v1 Round Robin</option></select>
+          <input id="tn-prize" placeholder="Prize pool" />
+          <input id="tn-date" placeholder="Date" />
+          <select id="tn-status"><option>open</option><option>running</option><option>finished</option></select>
+          <button id="tn-add" class="act-ok">ADD TOURNAMENT</button>
+        </div>
+      </div>
+      <div class="panel"><h3>OFFICIAL TOURNAMENTS</h3><div id="tournaments-list"><p class="mut">Loading…</p></div></div>
+    </section>
   </div>
-<script>
-  const $ = (s) => document.querySelector(s);
-  $('#api-base').textContent = $('#api-url').value;
-  const saved = localStorage.getItem('ax-admin-token') || '';
-  if (saved) $('#admin-token').value = saved;
-  $('#admin-token').addEventListener('change', (e) => localStorage.setItem('ax-admin-token', e.target.value));
-  function esc(s){return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-  async function load(){
-    const base = $('#api-url').value.replace(/\/$/,'');
-    const token = $('#admin-token').value;
-    $('#err').style.display='none';
-    try{
-      const res = await fetch(base + '/admin/stats', { headers:{'x-admin-token':token} });
-      const data = await res.json().catch(()=>({}));
-      if(!res.ok){ $('#err').textContent = data.error || ('HTTP ' + res.status); $('#err').style.display='block'; return; }
-      const card = (v,k)=>`<div class="card"><div class="v">${v}</div><div class="k">${k}</div></div>`;
-      $('#cards').innerHTML = card(data.users,'ACCOUNTS') + card(data.matches,'MATCHES REPORTED') + card(data.tournaments,'TOURNAMENTS') + card(data.clans,'CLANS') + card(data.openReports,'OPEN REPORTS');
-      $('#lb').innerHTML = '<table><tr><th>#</th><th>OPERATOR</th><th>RANK</th><th>RR</th><th>W–L</th></tr>' +
-        data.leaderboardTop.map((u,i)=>`<tr><td>${i+1}</td><td>${esc(u.username)}</td><td>${esc(u.rank)}</td><td>${u.rankRR}</td><td>${u.wins}–${u.losses}</td></tr>`).join('') + '</table>';
-      $('#matches').innerHTML = data.recentMatches.length ? '<table><tr><th>OPERATOR</th><th>MODE</th><th>RESULT</th><th>RR Δ</th></tr>' +
-        data.recentMatches.map(m=>`<tr><td>${esc(m.username)}</td><td>${esc(m.mode)}</td><td>${m.won?'WIN':'LOSS'} ${m.roundsFor}–${m.roundsAgainst}</td><td>${m.rrDelta>=0?'+':''}${m.rrDelta}</td></tr>`).join('') + '</table>' : '<p class="mut">No matches reported yet.</p>';
-      $('#reports').innerHTML = data.reports.length ? '<table><tr><th>REPORTER</th><th>TARGET</th><th>REASON</th><th>STATUS</th></tr>' +
-        data.reports.map(r=>`<tr><td>${esc(r.reporter)}</td><td>${esc(r.target)}</td><td>${esc(r.reason)}</td><td>${esc(r.status)}</td></tr>`).join('') + '</table>' : '<p class="mut">No reports.</p>';
-    }catch(e){
-      $('#err').textContent = 'Could not reach the API at ' + base + ' — is it running (npm run dev:api)?';
-      $('#err').style.display='block';
-    }
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js';
+import { getDatabase, ref, get, set, update, remove, onValue } from 'https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyD1o0lIozPuVztWVtLOlJtwCjxe4GtdBT0',
+  authDomain: 'strikex-29776.firebaseapp.com',
+  databaseURL: 'https://strikex-29776-default-rtdb.asia-southeast1.firebasedatabase.app',
+  projectId: 'strikex-29776',
+  storageBucket: 'strikex-29776.firebasestorage.app',
+  messagingSenderId: '32371795404',
+  appId: '1:32371795404:web:e7c9b671eb1f0b589c2969',
+  measurementId: 'G-WYEV9WY647',
+};
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function showErr(m){ const e=$('#err'); e.textContent=m; e.style.display='block'; $('#okmsg').style.display='none'; }
+function showOk(m){ const e=$('#okmsg'); e.textContent=m; e.style.display='block'; $('#err').style.display='none'; }
+function setDot(id, state, label){ const d=$(id); d.className='dot'+(state==='ok'?'':state==='off'?' off':' wait'); }
+
+let db = null;
+try {
+  const app = initializeApp(firebaseConfig);
+  db = getDatabase(app);
+  setDot('#dot-firebase','wait'); $('#pill-firebase').textContent='FIREBASE: CONNECTING…';
+} catch (e) {
+  setDot('#dot-firebase','off'); $('#pill-firebase').textContent='FIREBASE: INIT FAILED';
+  showErr('Firebase init failed: '+e.message);
+}
+
+// ---------- unlock (UI gate) ----------
+const savedPass = localStorage.getItem('ax-admin-pass') || '';
+if (savedPass) $('#admin-pass').value = savedPass;
+$('#admin-pass').addEventListener('change', (e) => localStorage.setItem('ax-admin-pass', e.target.value));
+$('#unlock-btn').addEventListener('click', () => {
+  const pass = $('#admin-pass').value.trim();
+  if (!pass) { showErr('Enter the admin passcode first (any value gates this prototype UI).'); return; }
+  localStorage.setItem('ax-admin-pass', pass);
+  $('#admin-body').classList.remove('hidden');
+  $('#lock-state').textContent = 'Unlocked — managing via Firebase + server health.';
+  showOk('Admin unlocked.');
+  void loadPlayers(); void loadEvents(); void loadTournaments(); void refreshServerStatus();
+});
+
+// ---------- tabs ----------
+document.querySelectorAll('.tabs button[data-tab]').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+  for (const t of ['players','server','events','tournaments']) $('#tab-'+t).classList.toggle('hidden', t !== b.dataset.tab);
+}));
+
+// ---------- presence ----------
+if (db) {
+  onValue(ref(db, 'presence'), (snap) => {
+    const v = snap.val();
+    const n = v ? Object.values(v).filter((x) => x === true).length : 0;
+    $('#pill-presence').textContent = `ONLINE: ${n}`;
+    setDot('#dot-firebase','ok'); $('#pill-firebase').textContent='FIREBASE: CONNECTED';
+  }, () => { setDot('#dot-firebase','off'); $('#pill-firebase').textContent='FIREBASE: DENIED — CHECK RULES'; });
+}
+
+// ---------- players ----------
+let playersCache = [];
+async function loadPlayers() {
+  if (!db) { $('#players-wrap').innerHTML = '<p class="mut">Firebase unavailable.</p>'; return; }
+  $('#players-wrap').innerHTML = '<p class="mut">Loading players…</p>';
+  try {
+    const snap = await get(ref(db, 'players'));
+    const v = snap.exists() ? snap.val() : {};
+    playersCache = Object.entries(v).map(([key, data]) => ({ key, data }));
+    renderPlayers();
+    setDot('#dot-firebase','ok'); $('#pill-firebase').textContent='FIREBASE: CONNECTED';
+  } catch (e) {
+    $('#players-wrap').innerHTML = '<p class="mut">Could not read players (rules deny?). Paste database/firebase.rules.json in Firebase Console → Realtime Database → Rules.</p>';
+    showErr('Players load failed: '+e.message);
   }
-  $('#load-btn').addEventListener('click', load);
-  load();
+}
+function renderPlayers() {
+  const q = ($('#player-search').value || '').toLowerCase();
+  const rows = playersCache.filter((p) => String(p.data?.username || p.key).toLowerCase().includes(q));
+  if (!rows.length) { $('#players-wrap').innerHTML = '<p class="mut">No players found.</p>'; return; }
+  $('#players-wrap').innerHTML = `<table><tr><th>PLAYER</th><th>RR</th><th>W–L</th><th>KILLS</th><th>CREDITS</th><th>STATUS</th><th>ACTIONS</th></tr>` +
+    rows.map(({key, data}) => {
+      const pr = data?.profile || {};
+      const banned = !!data?.banned;
+      return `<tr>
+        <td><b>${esc(data?.username || key)}</b></td>
+        <td>${pr.rankRR ?? 0}</td><td>${pr.wins ?? 0}–${pr.losses ?? 0}</td><td>${pr.kills ?? 0}</td><td>${pr.credits ?? 0}</td>
+        <td>${banned ? '<span class="tag banned">BANNED</span>' : '<span class="tag ok">ACTIVE</span>'}</td>
+        <td style="white-space:nowrap">
+          <button class="small" data-act="view" data-key="${esc(key)}">VIEW</button>
+          ${banned
+            ? `<button class="small act-ok" data-act="unban" data-key="${esc(key)}">UNBAN</button>`
+            : `<button class="small act-ban" data-act="ban" data-key="${esc(key)}">BAN</button>`}
+          <button class="small" data-act="rr+" data-key="${esc(key)}">+100RR</button>
+          <button class="small" data-act="rr-" data-key="${esc(key)}">-100RR</button>
+          <button class="small act-ok" data-act="credits" data-key="${esc(key)}">+500CR</button>
+          <button class="small act-ban" data-act="reset" data-key="${esc(key)}">RESET</button>
+        </td></tr>`;
+    }).join('') + '</table>';
+  $('#players-wrap').querySelectorAll('button[data-act]').forEach((b) => b.addEventListener('click', () => void playerAction(b.dataset.act, b.dataset.key)));
+}
+async function playerAction(act, key) {
+  const entry = playersCache.find((p) => p.key === key);
+  if (!entry || !db) return;
+  try {
+    if (act === 'view') {
+      const panel = $('#player-detail-panel'); panel.style.display='block';
+      $('#player-detail').innerHTML = `<pre style="white-space:pre-wrap;font-size:11.5px;color:#c8d0da">${esc(JSON.stringify(entry.data, null, 2))}</pre>`;
+      return;
+    }
+    if (act === 'ban') {
+      const reason = prompt('Ban reason:', 'Banned by admin') || 'Banned by admin';
+      await update(ref(db, `players/${key}`), { banned: true, banReason: reason, bannedAt: Date.now() });
+      showOk(`Banned ${entry.data?.username || key}.`);
+    } else if (act === 'unban') {
+      await update(ref(db, `players/${key}`), { banned: false, banReason: null, bannedAt: null });
+      showOk(`Unbanned ${entry.data?.username || key}.`);
+    } else if (act === 'rr+' || act === 'rr-') {
+      const cur = Number(entry.data?.profile?.rankRR || 0);
+      const next = Math.max(0, cur + (act === 'rr+' ? 100 : -100));
+      await update(ref(db, `players/${key}/profile`), { rankRR: next });
+      showOk(`${entry.data?.username || key} RR set to ${next}.`);
+    } else if (act === 'credits') {
+      const cur = Number(entry.data?.profile?.credits || 0);
+      await update(ref(db, `players/${key}/profile`), { credits: cur + 500 });
+      showOk(`Granted 500 CR to ${entry.data?.username || key}.`);
+    } else if (act === 'reset') {
+      if (!confirm(`Reset ALL progress for ${entry.data?.username || key}?`)) return;
+      await set(ref(db, `players/${key}/profile`), {
+        username: entry.data?.username || key, rankRR: 0, mmr: 1000, wins: 0, losses: 0, kills: 0, deaths: 0,
+        headshots: 0, matchesPlayed: 0, placementMatches: 0, credits: 250,
+        cosmetics: ['standard'], equippedCosmetic: 'standard', operator: 'BREACHER', primaryWeapon: 'AR-01', secondaryWeapon: 'P-01',
+      });
+      showOk(`Reset ${entry.data?.username || key} to defaults.`);
+    }
+    await loadPlayers();
+  } catch (e) { showErr('Action failed: '+e.message); }
+}
+$('#player-search').addEventListener('input', renderPlayers);
+$('#reload-players').addEventListener('click', () => void loadPlayers());
+
+// ---------- server status / wake / keep-alive ----------
+async function pingService(label, base) {
+  const t0 = Date.now();
+  const res = await fetch(base.replace(/\/$/,'') + '/health', { signal: AbortSignal.timeout(75000) });
+  if (!res.ok) throw new Error('HTTP '+res.status);
+  return { ms: Date.now()-t0, body: await res.json().catch(() => ({})) };
+}
+async function refreshServerStatus() {
+  const gameUrl = $('#game-url').value.trim();
+  const apiUrl = $('#api-url').value.trim();
+  try {
+    const g = await pingService('game', gameUrl);
+    setDot('#dot-server','ok'); $('#pill-server').textContent='GAME SERVER: ONLINE';
+    $('#srv-status').textContent='ONLINE'; $('#srv-uptime').textContent = g.body.uptimeSec ?? '—';
+  } catch { setDot('#dot-server','off'); $('#pill-server').textContent='GAME SERVER: OFFLINE'; $('#srv-status').textContent='OFFLINE'; $('#srv-uptime').textContent='—'; }
+  try {
+    await pingService('api', apiUrl);
+    setDot('#dot-api','ok'); $('#pill-api').textContent='API: ONLINE'; $('#api-status').textContent='ONLINE';
+  } catch { setDot('#dot-api','off'); $('#pill-api').textContent='API: OFFLINE'; $('#api-status').textContent='OFFLINE'; }
+  $('#srv-lastping').textContent = new Date().toLocaleTimeString();
+}
+$('#wake-game').addEventListener('click', async () => { showOk('Waking game server… first response can take ~50s on free tier.'); await refreshServerStatus(); showOk('Game server wake ping sent.'); });
+$('#wake-api').addEventListener('click', async () => { showOk('Waking API…'); await refreshServerStatus(); showOk('API wake ping sent.'); });
+$('#refresh-server').addEventListener('click', () => void refreshServerStatus());
+let keepAliveTimer = null;
+$('#keepalive').addEventListener('change', (e) => {
+  if (e.target.checked) {
+    showOk('Keep-alive ON: pinging both servers every 4 minutes while this tab stays open.');
+    void refreshServerStatus();
+    keepAliveTimer = setInterval(() => void refreshServerStatus(), 4 * 60 * 1000);
+  } else {
+    clearInterval(keepAliveTimer);
+    showOk('Keep-alive OFF.');
+  }
+});
+
+// ---------- events ----------
+async function loadEvents() {
+  if (!db) return;
+  const snap = await get(ref(db, 'events')).catch(() => null);
+  const v = snap?.exists() ? snap.val() : {};
+  const rows = Object.entries(v || {});
+  $('#events-list').innerHTML = rows.length
+    ? `<table><tr><th>EVENT</th><th>DATE</th><th>REWARD</th><th></th></tr>` + rows.map(([id, e]) =>
+      `<tr><td><b>${esc(e.title)}</b><br><span style="color:#9aa3ad">${esc(e.desc)}</span></td><td>${esc(e.date)}</td><td>${esc(e.reward || '—')}</td><td><button class="small act-ban" data-del-event="${esc(id)}">DELETE</button></td></tr>`).join('') + '</table>'
+    : '<p class="mut">No events yet.</p>';
+  $('#events-list').querySelectorAll('[data-del-event]').forEach((b) => b.addEventListener('click', async () => {
+    await remove(ref(db, `events/${b.dataset.delEvent}`)); showOk('Event deleted.'); void loadEvents();
+  }));
+}
+$('#ev-add').addEventListener('click', async () => {
+  const title = $('#ev-title').value.trim();
+  if (!title) { showErr('Event title required.'); return; }
+  const id = 'ev_' + Date.now();
+  await set(ref(db, `events/${id}`), { title, desc: $('#ev-desc').value.trim(), date: $('#ev-date').value.trim(), reward: $('#ev-reward').value.trim() });
+  showOk(`Event "${title}" published — it now shows in the game menu.`);
+  $('#ev-title').value=''; $('#ev-desc').value=''; $('#ev-date').value=''; $('#ev-reward').value='';
+  void loadEvents();
+});
+
+// ---------- official tournaments ----------
+async function loadTournaments() {
+  if (!db) return;
+  const snap = await get(ref(db, 'officialTournaments')).catch(() => null);
+  const v = snap?.exists() ? snap.val() : {};
+  const rows = Object.entries(v || {});
+  $('#tournaments-list').innerHTML = rows.length
+    ? `<table><tr><th>TOURNAMENT</th><th>FORMAT</th><th>PRIZE</th><th>DATE</th><th>STATUS</th><th></th></tr>` + rows.map(([id, t]) =>
+      `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.format)}</td><td>${esc(t.prize || '—')}</td><td>${esc(t.date || 'TBA')}</td><td><span class="tag ${t.status==='finished'?'':'ok'}">${esc(t.status||'open')}</span></td><td style="white-space:nowrap"><button class="small" data-cycle="${esc(id)}">NEXT STATUS</button> <button class="small act-ban" data-del-tn="${esc(id)}">DELETE</button></td></tr>`).join('') + '</table>'
+    : '<p class="mut">No official tournaments yet.</p>';
+  $('#tournaments-list').querySelectorAll('[data-del-tn]').forEach((b) => b.addEventListener('click', async () => {
+    await remove(ref(db, `officialTournaments/${b.dataset.delTn}`)); showOk('Tournament deleted.'); void loadTournaments();
+  }));
+  $('#tournaments-list').querySelectorAll('[data-cycle]').forEach((b) => b.addEventListener('click', async () => {
+    const cur = rows.find(([id]) => id === b.dataset.cycle)?.[1]?.status || 'open';
+    const next = cur === 'open' ? 'running' : cur === 'running' ? 'finished' : 'open';
+    await update(ref(db, `officialTournaments/${b.dataset.cycle}`), { status: next });
+    showOk('Tournament status → '+next); void loadTournaments();
+  }));
+}
+$('#tn-add').addEventListener('click', async () => {
+  const name = $('#tn-name').value.trim();
+  if (!name) { showErr('Tournament name required.'); return; }
+  const id = 'tn_' + Date.now();
+  await set(ref(db, `officialTournaments/${id}`), {
+    name, format: $('#tn-format').value, prize: $('#tn-prize').value.trim(),
+    date: $('#tn-date').value.trim(), status: $('#tn-status').value,
+  });
+  showOk(`Official tournament "${name}" published — visible in the game's TOURNAMENTS section.`);
+  $('#tn-name').value=''; $('#tn-prize').value=''; $('#tn-date').value='';
+  void loadTournaments();
+});
+
+// initial status probes (even before unlock)
+void (async () => { try { await refreshServerStatus(); } catch { /* pills already show state */ } })();
 </script>
 </body>
 </html>

@@ -206,3 +206,84 @@ canvas{display:block}
   .grid2,.grid3{grid-template-columns:1fr}
   #touchNote{display:block}
 }
+
+/* ---------- loading screen (mode entry) ---------- */
+#loading-screen{position:absolute;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;
+  background:
+    radial-gradient(1000px 520px at 70% -10%, rgba(255,122,26,.12), transparent 60%),
+    radial-gradient(800px 480px at 12% 112%, rgba(77,163,255,.09), transparent 60%),
+    linear-gradient(180deg,#0d1014,#07080a);
+  transition:opacity .45s ease}
+#loading-screen.fade{opacity:0;pointer-events:none}
+.load-inner{text-align:center;width:min(500px,88vw);padding:20px}
+.load-mark{width:64px;height:64px;margin:0 auto 14px;border:2px solid var(--orange);color:var(--orange);
+  display:grid;place-items:center;font-family:var(--font-d);font-size:34px;font-weight:700;
+  clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);animation:loadpulse 1.6s ease-in-out infinite}
+@keyframes loadpulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.07);opacity:.75}}
+.load-title{font-family:var(--font-d);font-size:30px;font-weight:700;letter-spacing:5px}
+.load-title em{font-style:normal;color:var(--orange)}
+.load-mode{font-family:var(--mono);font-size:12px;letter-spacing:3px;color:var(--dim);margin-top:4px}
+.load-barwrap{margin:26px auto 10px;height:10px;background:#0c0e11;border:1px solid var(--line2);position:relative;overflow:hidden}
+.load-fill{height:100%;width:0%;background:linear-gradient(90deg,#f2620f,#ffb03d);transition:width .3s ease;position:relative}
+.load-fill::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);animation:loadshimmer 1.2s linear infinite}
+@keyframes loadshimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.load-meta{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:12px;color:var(--dim)}
+.load-pct{color:var(--orange);font-weight:700;font-size:15px}
+.load-status{margin-top:12px;color:#c8d0da;font-size:13.5px;min-height:20px}
+.load-tip{margin-top:16px;color:var(--faint);font-size:12px;line-height:1.6}
+.load-tip b{color:var(--orange);font-weight:700}
+.load-ring{width:26px;height:26px;margin:18px auto 0;border:3px solid #242a33;border-top-color:var(--orange);border-radius:50%;animation:loadspin .8s linear infinite}
+@keyframes loadspin{to{transform:rotate(360deg)}}
+
+/* ---------- ranked matchmaking window ---------- */
+.mm-sheet{text-align:center;width:min(520px,92vw)}
+.mm-sheet h2{font-size:30px;margin-top:10px;letter-spacing:5px}
+.mm-slots{display:flex;gap:10px;justify-content:center;margin:20px 0 12px}
+.mm-slot{width:44px;height:44px;border:2px solid var(--line2);background:#10141a;transform:rotate(45deg);transition:all .3s}
+.mm-slot.filled{border-color:var(--orange);background:linear-gradient(180deg,#ff8a2a,#f2620f);box-shadow:0 0 16px rgba(255,122,26,.5);animation:mmpop .35s ease}
+@keyframes mmpop{from{transform:rotate(45deg) scale(.6)}to{transform:rotate(45deg) scale(1)}}
+.mm-countline{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:13px;letter-spacing:1.5px;color:var(--dim);padding:0 6px}
+.mm-countline b{color:var(--orange);font-size:20px}
+.mm-timer{font-size:20px;color:#fff;font-weight:700}
+.mm-list{list-style:none;margin:14px 0 4px;text-align:left;min-height:44px}
+.mm-list li{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);background:#12161c;margin-bottom:6px;font-size:13.5px}
+.mm-num{color:var(--orange);font-family:var(--mono);font-weight:700}
+.mm-name{flex:1;font-weight:600}
+.mm-side{font-family:var(--mono);font-size:11px;color:var(--blue);letter-spacing:1px}
+.mm-status{margin-top:10px}
+
+/* ---------- username gate (entry screen) ---------- */
+.gate-screen{position:absolute;inset:0;display:flex;background:linear-gradient(180deg,#0d1014,#07080a)}
+.gate-art{flex:1.2;position:relative;overflow:hidden;display:flex;align-items:center;padding:56px;
+  background:
+    radial-gradient(700px 420px at 30% 20%, rgba(255,70,85,.16), transparent 60%),
+    linear-gradient(120deg,#141a21 35%,#1d2126 60%,#241410)}
+.gate-art::before{content:"";position:absolute;inset:0;background:
+  linear-gradient(115deg,transparent 55%,rgba(255,70,85,.14) 56%,transparent 72%),
+  repeating-linear-gradient(90deg,transparent 0 88px,rgba(255,255,255,.035) 88px 89px)}
+.gate-art-inner{position:relative;z-index:2}
+.gate-kicker{font-family:var(--mono);color:var(--orange);letter-spacing:4px;font-size:12px}
+.gate-big{font-family:var(--font-d);font-size:92px;font-weight:700;line-height:.92;letter-spacing:4px;margin:10px 0 12px}
+.gate-big span{color:var(--orange)}
+.gate-sub{color:var(--dim);font-size:16px;letter-spacing:3px;line-height:1.7;font-family:var(--font-d)}
+.gate-coords{margin-top:26px;font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--faint)}
+.gate-form-wrap{width:480px;flex:0 0 480px;display:flex;align-items:center;justify-content:center;padding:34px;background:rgba(11,13,16,.92);border-left:1px solid var(--line)}
+.gate-card{width:100%}
+.gate-card h2{font-family:var(--font-d);font-size:32px;letter-spacing:4px;margin-top:10px}
+@media (max-width:900px){.gate-art{display:none}.gate-form-wrap{flex:1;width:auto}}
+
+/* ---------- Valorant-style home hero ---------- */
+.valo-hero{display:grid;grid-template-columns:1fr 280px;gap:18px;align-items:stretch}
+.valo-main{display:flex;flex-direction:column;justify-content:flex-end}
+.valo-play{background:linear-gradient(180deg,#ff5a68,#e8323f)!important;border-color:#ff4655!important;color:#fff!important;
+  font-size:17px!important;padding:15px 38px!important;position:relative}
+.valo-play:hover{background:linear-gradient(180deg,#ff7580,#ff4655)!important;color:#fff!important;
+  box-shadow:0 8px 30px rgba(255,70,85,.35)}
+.valo-note{margin-top:12px;font-family:var(--mono);font-size:11px;letter-spacing:1.5px;color:var(--dim)}
+.valo-card{border:1px solid var(--line);background:linear-gradient(160deg,#1c222b,#10141a);padding:22px;text-align:center;position:relative;overflow:hidden}
+.valo-card-op{font-family:var(--font-d);font-size:64px;font-weight:700;color:rgba(255,122,26,.28);letter-spacing:4px;line-height:1}
+.valo-card-name{font-family:var(--font-d);font-size:24px;font-weight:700;letter-spacing:3px;margin-top:2px}
+.valo-card-role{color:var(--dim);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-top:3px}
+.valo-card-rank{font-family:var(--font-d);font-size:18px;font-weight:700;letter-spacing:2px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.valo-card-wl{color:var(--dim);font-size:12px;margin-top:4px;font-family:var(--mono)}
+@media (max-width:1100px){.valo-hero{grid-template-columns:1fr}.valo-card{display:none}}

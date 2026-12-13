@@ -46,4 +46,4 @@ services:
       - key: VITE_API_URL
         value: https://arena-x-api.onrender.com
       - key: VITE_GAME_SERVER_URL
-        value: wss://arena-x-game.onrender.com
+        value: wss://server-oi1j.onrender.com
