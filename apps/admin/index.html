@@ -351,13 +351,13 @@ async function loadTournaments() {
   const rows = Object.entries(v || {});
   $('#tournaments-list').innerHTML = rows.length
     ? `<table><tr><th>TOURNAMENT</th><th>FORMAT</th><th>PRIZE</th><th>DATE</th><th>STATUS</th><th></th></tr>` + rows.map(([id, t]) =>
-      `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.format)}</td><td>${esc(t.prize || '—')}</td><td>${esc(t.date || 'TBA')}</td><td><span class="tag ${t.status==='finished'?'':'ok'}">${esc(t.status||'open')}</span></td><td style="white-space:nowrap"><button class="small act-ok" data-watchdrone="${esc(id)}">▶ DRONE</button> <button class="small" data-cycle="${esc(id)}">NEXT STATUS</button> <button class="small act-ban" data-del-tn="${esc(id)}">DELETE</button></td></tr>`).join('') + '</table>';
+      `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.format)}</td><td>${esc(t.prize || '—')}</td><td>${esc(t.date || 'TBA')}</td><td><span class="tag ${t.status==='finished'?'':'ok'}">${esc(t.status||'open')}</span></td><td style="white-space:nowrap"><button class="small act-ok" data-watchdrone="${esc(id)}">▶ DRONE</button> <button class="small" data-cycle="${esc(id)}">NEXT STATUS</button> <button class="small act-ban" data-del-tn="${esc(id)}">DELETE</button></td></tr>`).join('') + '</table>'
+    : '<p class="mut">No official tournaments yet.</p>';
   $('#tournaments-list').querySelectorAll('[data-watchdrone]').forEach((b) => b.addEventListener('click', () => {
     const gameUrl = ($('#game-url')?.value || 'http://localhost:5173').replace(/\/$/,'');
     window.open(`${gameUrl}/?spectate=1`, '_blank');
     showOk('Opening drone spectator view in a new tab (login with any callsign there).');
   }));
-    : '<p class="mut">No official tournaments yet.</p>';
   $('#tournaments-list').querySelectorAll('[data-del-tn]').forEach((b) => b.addEventListener('click', async () => {
     await remove(ref(db, `officialTournaments/${b.dataset.delTn}`)); showOk('Tournament deleted.'); void loadTournaments();
   }));
