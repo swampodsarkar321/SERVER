@@ -18,6 +18,7 @@ export function defaultProfile(username = 'OPERATOR-1'): PlayerProfile {
     headshots: 0, matchesPlayed: 0, placementMatches: 0, credits: 250,
     ownedCosmetics: ['standard'], equippedCosmetic: 'standard',
     favoriteOperator: 'BREACHER', primaryWeapon: 'AR-01', secondaryWeapon: 'P-01',
+    customRoomCards: 3,
   };
 }
 

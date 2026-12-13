@@ -56,6 +56,8 @@ export interface GameConfig {
   onSettingsChanged: (s: Settings) => void;
   /** Present in online mode: the authoritative server session (see net.ts). */
   network?: NetClient;
+  /** Drone spectator session: no player body, free-fly broadcast camera (tournaments). */
+  spectator?: boolean;
   /** Ranked/X-Core ladder flag: only ranked (or online) results may change RR. */
   ranked?: boolean;
   /** Loading-screen progress (0..100 + stage label) while the scene builds. */
@@ -200,6 +202,8 @@ export class Game {
   private mmStatus: HTMLElement | null = null;
   private mmNeededEl: HTMLElement | null = null;
   private queueNeeded = 2;
+  private droneMode = false;
+  private dronePos = new THREE.Vector3(0, 4, 8);
   // ---- GEM DUEL logic (centre gem: take it for benefits, hold it to the buzzer to win) ----
   private readonly gemEnabled: boolean;
   private gemCarrierId: string | null = null; // 'player' | bot id | remote session id
@@ -412,6 +416,13 @@ export class Game {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (!this.started || this.isPaused() || this.disposed) return;
     if (e.repeat) return;
+    if (e.code === 'KeyV') { this.toggleDrone(); return; }
+    if (this.droneMode) {
+      if (e.code === 'Digit1') this.focusDrone('player');
+      else if (e.code === 'Digit2') this.focusDrone('rival');
+      else if (e.code === 'Digit3') this.focusDrone('gem');
+      return;
+    }
     if (e.code === 'Digit1') this.switchWeapon('primary');
     else if (e.code === 'Digit2') this.switchWeapon('secondary');
     else if (e.code === 'KeyR') this.startReloadPlayer();
@@ -419,6 +430,64 @@ export class Game {
     else if (e.code === 'KeyE') this.tryInteractPress();
     else if (e.code === 'KeyT') this.cycleSpectate();
   };
+
+  /** Free-fly broadcast drone camera (tournament spectating). V toggles, 1/2/3 focus. */
+  private toggleDrone(): void {
+    this.droneMode = !this.droneMode;
+    if (this.droneMode) {
+      this.dronePos.copy(this.camera.position);
+      this.weaponView.group.visible = false;
+      this.scopeOverlay.style.display = 'none';
+      this.hud.toast('DRONE VIEW — WASD fly · Space up · Ctrl down · Shift boost · 1/2/3 focus player/rival/gem · V exit', true);
+      this.audio.uiClick();
+    } else {
+      this.hud.toast('Returned to player view', true);
+    }
+  }
+
+  private focusDrone(kind: 'player' | 'rival' | 'gem'): void {
+    let tx = 0, ty = 1.4, tz = 0;
+    if (kind === 'player') { tx = this.player.body.x; ty = this.player.body.y + 1.4; tz = this.player.body.z; }
+    else if (kind === 'gem') { tx = this.gemPosNow.x; ty = 1.2; tz = this.gemPosNow.z; }
+    else {
+      const bot = this.bots[0];
+      const remote = [...this.remotes.values()][0];
+      if (bot) { tx = bot.body.x; ty = bot.body.y + 1.4; tz = bot.body.z; }
+      else if (remote) { tx = remote.cur.x; ty = remote.cur.y + 1.4; tz = remote.cur.z; }
+      else { tx = this.gemPosNow.x; ty = 1.2; tz = this.gemPosNow.z; }
+    }
+    const dir = new THREE.Vector3(this.dronePos.x - tx, this.dronePos.y - ty, this.dronePos.z - tz);
+    if (dir.lengthSq() < 0.01) dir.set(-1, 0.4, 0);
+    dir.normalize();
+    this.dronePos.set(tx + dir.x * 7, Math.min(this.mapBundle.height - 0.5, ty + dir.y * 7 + 2.2), tz + dir.z * 7);
+    const dx = tx - this.dronePos.x, dy = ty - this.dronePos.y, dz = tz - this.dronePos.z;
+    this.player.yawDeg = ((Math.atan2(dx, -dz) * 180) / Math.PI % 360 + 360) % 360;
+    this.player.pitchDeg = THREE.MathUtils.clamp((Math.atan2(dy, Math.hypot(dx, dz)) * 180) / Math.PI, -89, 89);
+  }
+
+  private updateDroneMovement(dt: number): void {
+    const boost = this.player.keyDown('ShiftLeft') || this.player.keyDown('ShiftRight') ? 2.6 : 1;
+    const speed = 13 * boost;
+    const yaw = (this.player.yawDeg * Math.PI) / 180;
+    const pitch = (this.player.pitchDeg * Math.PI) / 180;
+    const fwd = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw));
+    const move = new THREE.Vector3();
+    if (this.player.keyDown('KeyW')) move.add(fwd);
+    if (this.player.keyDown('KeyS')) move.sub(fwd);
+    if (this.player.keyDown('KeyD')) move.add(right);
+    if (this.player.keyDown('KeyA')) move.sub(right);
+    if (this.player.keyDown('Space')) move.y += 1;
+    if (this.player.keyDown('ControlLeft') || this.player.keyDown('ControlRight') || this.player.keyDown('KeyC')) move.y -= 1;
+    if (move.lengthSq() > 0) {
+      move.normalize().multiplyScalar(speed * dt);
+      this.dronePos.add(move);
+    }
+    const b = this.mapBundle.bounds;
+    this.dronePos.x = THREE.MathUtils.clamp(this.dronePos.x, b.minX + 0.5, b.maxX - 0.5);
+    this.dronePos.z = THREE.MathUtils.clamp(this.dronePos.z, b.minZ + 0.5, b.maxZ - 0.5);
+    this.dronePos.y = THREE.MathUtils.clamp(this.dronePos.y, 0.5, this.mapBundle.height - 0.4);
+  }
 
   private cycleSpectate(): void {
     if (this.playerAlive) return;
@@ -620,6 +689,13 @@ export class Game {
       this.phase = 'active';
       const s = this.mapBundle.attackerSpawns[1];
       this.player.teleport(s.x, s.z, s.yawDeg);
+      if (this.cfg.spectator) {
+        // Drone spectator: start in free-fly broadcast camera overlooking the arena.
+        this.droneMode = true;
+        this.dronePos.set(0, this.mapBundle.height - 1.6, this.mapBundle.lengthZ * 0.32);
+        this.player.yawDeg = 180; // south → looking north across the arena/gem
+        this.player.pitchDeg = -18;
+      }
       this.net.onSnapshot = (snap) => {
         this.netSnapshot = snap as NetSnapshotLike;
         this.applyNetSnapshot(this.netSnapshot);
@@ -2303,9 +2379,9 @@ export class Game {
 
   private updatePlayer(dt: number, now: number): void {
     const def = this.activeDef();
-    const frozen = this.cfg.mode === 'online'
+    const frozen = this.droneMode || (this.cfg.mode === 'online'
       ? (this.netPhase === 'pre_round' || this.netPhase === 'waiting' || this.netPhase === 'match_end')
-      : (this.phase === 'pre_round' || this.phase === 'round_end' || this.phase === 'match_end');
+      : (this.phase === 'pre_round' || this.phase === 'round_end' || this.phase === 'match_end'));
     const adsRequested = this.adsHeld && this.playerAlive && !frozen;
     const canSprint = !adsRequested && this.swapTimer <= 0;
     this.player.update(dt, this.frameColliders, {
@@ -2313,6 +2389,19 @@ export class Game {
       canSprint, frozen: frozen || !this.playerAlive,
     });
     this.playerSpeedNow = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+
+    // Drone/spectator camera: free-fly broadcast view, no weapon, no firing.
+    if (this.droneMode) {
+      this.updateDroneMovement(dt);
+      this.camera.position.copy(this.dronePos);
+      this.camera.rotation.set((this.player.pitchDeg * Math.PI) / 180, (-this.player.yawDeg * Math.PI) / 180, 0);
+      this.weaponView.group.visible = false;
+      this.scopeOverlay.style.display = 'none';
+      this.hud.spectate(this.cfg.spectator
+        ? 'DRONE SPECTATOR · WASD fly · Space/Ctrl up/down · 1/2/3 focus · V exit'
+        : 'DRONE VIEW · WASD fly · 1/2/3 focus · V exit');
+      return;
+    }
 
     // Spectate camera when dead in competitive rounds
     if (!this.playerAlive && this.isCompetitive) {
@@ -2362,7 +2451,7 @@ export class Game {
     this.scopeOverlay.style.display = def.id === 'SR-04' && this.weaponView.adsBlend > 0.85 && this.playerAlive ? 'block' : 'none';
     if (this.scopeOverlay.style.display === 'block') this.weaponView.group.visible = false;
 
-    if (this.cfg.mode === 'online') this.sendNetInput();
+    if (this.cfg.mode === 'online' && !this.cfg.spectator) this.sendNetInput();
     this.updateWeaponView(dt);
     if (this.playerAlive && !frozen) this.tryFirePlayer(now);
     this.triggerEdge = false;

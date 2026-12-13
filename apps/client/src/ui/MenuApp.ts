@@ -9,6 +9,7 @@ import {
   type PlayerProfile, type Settings, type CareerRecord, type TournamentState,
 } from '../storage/ProfileStore.js';
 import { Game, type MatchResult } from '../game/Game.js';
+import { AudioEngine } from '../game/AudioEngine.js';
 import { fbLoadPlayer, fbSavePlayer, fbSetPresence, fbWatchPresenceCount, fbListEvents, fbListOfficialTournaments } from '../storage/FirebaseSync.js';
 
 type View = 'play' | 'operators' | 'loadout' | 'ranked' | 'tournaments' | 'career' | 'store' | 'settings';
@@ -64,6 +65,7 @@ export class MenuApp {
   private cloudEnabled = false;
   private lastCloudJson = '';
   private cloudTimer: number | undefined;
+  private menuAudio = new AudioEngine();
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -74,6 +76,13 @@ export class MenuApp {
 
   async init(): Promise<void> {
     this.probeApi();
+    // Menu click feedback (created on first user gesture by AudioEngine.ensure).
+    this.root.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) {
+        this.menuAudio.ensure();
+        this.menuAudio.uiClick();
+      }
+    });
     this.renderGate();
   }
 
@@ -176,6 +185,12 @@ export class MenuApp {
 
   private enterGame(): void {
     this.render();
+    // Admin "Watch Drone" deep link: ?spectate=1 auto-joins as drone spectator after login.
+    try {
+      if (new URLSearchParams(window.location.search).get('spectate') === '1') {
+        window.setTimeout(() => { void this.watchTournamentDrone(); }, 700);
+      }
+    } catch { /* no URL API in odd embeddings */ }
     if (this.cloudEnabled && this.cloudUser) {
       void fbSetPresence(this.cloudUser, true);
       void fbWatchPresenceCount((count) => {
@@ -407,9 +422,18 @@ export class MenuApp {
   // ------------------------------------------------------------------ PLAY
   private viewPlay(main: HTMLElement): void {
     const rank = rankForRR(this.profile.rankRR);
+    const op = OPERATORS[this.profile.favoriteOperator];
+    const emblemSvg = (kind: OperatorId, color: string): string => {
+      if (kind === 'BREACHER') return `<svg viewBox="0 0 100 100" fill="${color}"><polygon points="50,4 59,36 92,27 65,48 80,80 50,62 20,80 35,48 8,27 41,36"/></svg>`;
+      if (kind === 'SENTINEL') return `<svg viewBox="0 0 100 100" fill="none" stroke="${color}" stroke-width="5"><path d="M50 6 L86 20 V48 C86 74 68 88 50 96 C32 88 14 74 14 48 V20 Z" fill="${color}" fill-opacity="0.25"/><path d="M50 24 L72 32 V50 C72 64 62 72 50 78 C38 72 28 64 28 50 V32 Z" fill="${color}" fill-opacity="0.55"/></svg>`;
+      return `<svg viewBox="0 0 100 100" fill="none" stroke="${color}" stroke-width="5"><ellipse cx="50" cy="50" rx="40" ry="23"/><circle cx="50" cy="50" r="11" fill="${color}"/><circle cx="50" cy="50" r="3.5" fill="#0b0e12"/></svg>`;
+    };
+    const tickerItems = 'SEASON 0 <b>//</b> 1V1 GEM DUEL <b>//</b> RANKED QUEUE OPEN — REAL PLAYERS ONLY <b>//</b> MID GEM WINS ROUNDS <b>//</b> NO PAY-TO-WIN <b>//</b> ';
+    const ticker = `<div class="valo-ticker-inner"><span>${tickerItems.repeat(2)}</span><span>${tickerItems.repeat(2)}</span></div>`;
     main.innerHTML = `
       <div class="valo-full">
         <div class="valo-banner"><span class="valo-banner-side">SEASON 0</span><div class="valo-banner-mid"><b>JOIN THE DUEL</b><small>1V1 · GEM DUEL · DUEL ARENA</small></div><span class="valo-banner-side">BLACKSITE</span></div>
+        <div class="valo-ticker">${ticker}</div>
         <div class="valo-stage">
           <div class="valo-left">
             <div class="valo-qlabel">QUEUE</div>
@@ -424,10 +448,11 @@ export class MenuApp {
           <div class="valo-cards2">
             <div class="valo-slot-empty"><span>+</span></div>
             <div class="valo-agentwrap">
-              <div class="valo-agent2 you">
+              <div class="valo-agent2 you" style="--glow:${op.color}66">
                 <div class="valo-agent-badge" style="color:${rank.color}">${rank.name.toUpperCase()} · ${this.profile.rankRR} RR</div>
-                <div class="valo-agent-art" style="background:linear-gradient(165deg, ${OPERATORS[this.profile.favoriteOperator].color}66, #10141a 72%)">
-                  <span>${OPERATORS[this.profile.favoriteOperator].callsign.slice(0, 3)}</span>
+                <div class="valo-agent-art" style="background:linear-gradient(165deg, ${op.color}66, #10141a 72%)">
+                  ${emblemSvg(op.id, op.color)}
+                  <span class="valo-agent-initials">${op.callsign.slice(0, 3)}</span>
                   <div class="valo-agent-ready">READY</div>
                 </div>
                 <div class="valo-nameplate you"><span>${esc(this.profile.username)}</span></div>
@@ -436,10 +461,10 @@ export class MenuApp {
               <div class="valo-mic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></div>
             </div>
             <div class="valo-agentwrap">
-              <div class="valo-agent2 enemy ${this.queueMode === 'ranked' ? 'searching' : ''}">
+              <div class="valo-agent2 enemy ${this.queueMode === 'ranked' ? 'searching' : ''}" style="--glow:#ff7a1a55">
                 <div class="valo-agent-badge">1V1</div>
                 <div class="valo-agent-art" style="background:linear-gradient(165deg, ${this.queueMode === 'classic' ? '#ff7a1a55' : '#2a323d'}, #10141a 72%)">
-                  <span>${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? '◎' : '?'}</span>
+                  ${this.queueMode === 'classic' ? emblemSvg('SENTINEL', '#ff7a1a') + '<span class="valo-agent-initials">PYKE</span>' : `<span>${this.queueMode === 'practice' ? '◎' : '?'}</span>`}
                   <div class="valo-agent-ready" id="valo-rival-state">${this.queueMode === 'classic' ? 'READY · CPU' : this.queueMode === 'practice' ? 'RANGE LIVE' : 'SEARCHING…'}</div>
                   <div class="valo-agent-timer hidden" id="valo-rival-timer">00:00</div>
                 </div>
@@ -464,18 +489,7 @@ export class MenuApp {
           <div class="valo-chat-row"><span>Party:</span><input id="valo-chat-input" placeholder="Type a message and press Enter…" maxlength="120" /></div>
         </div>
       </div>
-      <p class="mut" style="margin-top:10px;font-size:12px">Tournaments have their own <b style="color:#ffb03d">TOURNAMENTS</b> section (left menu) — bracket matches never change ladder RR.</p>
-      <div class="statgrid">
-        <div class="statbox"><div class="v">${this.profile.wins}W · ${this.profile.losses}L</div><div class="k">Career Matches</div></div>
-        <div class="statbox"><div class="v">${this.profile.kills}</div><div class="k">Eliminations</div></div>
-        <div class="statbox"><div class="v" style="color:${rank.color}">${rank.name.toUpperCase()}</div><div class="k">${this.profile.rankRR} RR · ${this.profile.placementMatches} PLACEMENT</div></div>
-        <div class="statbox"><div class="v">${OPERATORS[this.profile.favoriteOperator].callsign}</div><div class="k">Selected Operator</div></div>
-      </div>
-      <div class="panel" style="margin-top:14px">
-        <h3>BLACKSITE INTEL</h3>
-        <p class="mut">DUEL arena (36×32m) for 1v1 modes · full BLACKSITE (72×64m) for Practice/Training. The <b style="color:#67e8f9">mid GEM</b> decides rounds: take it for +speed/+damage/+armor and hold it to the buzzer.
-        Use <b>power terminals</b> to move spawn doors and lane barriers. Breach panels can be blown by the Breacher — loudly. Everything is validated by one shared ruleset; in online play the server is the referee.</p>
-      </div>`;
+`;
     main.querySelectorAll('[data-qmode]').forEach((b) => b.addEventListener('click', () => {
       if (this.lobbySearching) this.cancelLobbySearch(false);
       this.queueMode = (b as HTMLElement).dataset.qmode as 'ranked' | 'classic' | 'practice';
@@ -503,6 +517,32 @@ export class MenuApp {
       }
       chatInput.value = '';
     });
+  }
+
+  /** Official-tournament drone view: join the live match as a spectator (free-fly camera). */
+  private async watchTournamentDrone(): Promise<void> {
+    if (this.activeGame) return;
+    this.toast('Connecting drone spectator…');
+    try {
+      const { NetClient } = await import('../game/net.js');
+      const net = new NetClient(GAME_WS);
+      await net.connect({
+        name: `${this.profile.username} (DRONE)`,
+        primary: this.profile.primaryWeapon,
+        secondary: this.profile.secondaryWeapon,
+        operator: this.profile.favoriteOperator,
+        ranked: true,
+        map: 'duel',
+        gem: true,
+        spectator: true,
+      });
+      this.gameServerOnline = true;
+      this.renderTopStatus();
+      this.launchGame('online', undefined, net, { spectator: true });
+    } catch (e) {
+      console.warn('[drone] spectator connect failed:', e);
+      this.toast('Drone view unavailable — game server unreachable.');
+    }
   }
 
   private startSelectedQueue(): void {
@@ -720,6 +760,7 @@ export class MenuApp {
         <div class="tag orange">CUSTOM MATCH · BLACKSITE</div>
         <h2 style="margin-top:10px">MATCH SETTINGS</h2>
         <p class="mut" style="margin-top:6px">Private lobby rules for your offline custom match (online private rooms use the same settings schema on the server).</p>
+        <div class="banner" style="margin-top:12px">ROOM CARDS: <b id="c-cards">${this.profile.customRoomCards ?? 3}</b> · First 3 custom rooms are free — after that, buy Room Cards in the STORE.</div>
         <div style="margin-top:14px">
           <div class="field"><label>Rounds to win <span class="val" id="c-rtw-val">7</span></label><input type="range" id="c-rtw" min="3" max="9" step="1" value="7"></div>
           <div class="field"><label>Round duration (seconds) <span class="val" id="c-rsec-val">100</span></label><input type="range" id="c-rsec" min="40" max="150" step="5" value="100"></div>
@@ -741,6 +782,15 @@ export class MenuApp {
     bind('#c-rtw', '#c-rtw-val'); bind('#c-rsec', '#c-rsec-val'); bind('#c-det', '#c-det-val');
     modal.querySelector('#c-cancel')?.addEventListener('click', () => modal.remove());
     modal.querySelector('#c-start')?.addEventListener('click', () => {
+      const cards = this.profile.customRoomCards ?? 3;
+      if (cards <= 0) {
+        const errEl = modal.querySelector('#c-err') as HTMLElement;
+        errEl.textContent = 'No room cards left. Buy a Room Card in the STORE (200 CR) to create another custom match.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      this.profile.customRoomCards = cards - 1;
+      saveProfile(this.profile);
       const rtw = parseInt((modal.querySelector('#c-rtw') as HTMLInputElement).value, 10);
       const rsec = parseInt((modal.querySelector('#c-rsec') as HTMLInputElement).value, 10);
       const det = parseInt((modal.querySelector('#c-det') as HTMLInputElement).value, 10);
@@ -896,11 +946,25 @@ export class MenuApp {
     // Official tournaments (admin-managed via Firebase) on top, local bracket below.
     const wrap = document.createElement('div');
     wrap.innerHTML = `
-      <div class="h-title">OFFICIAL <span>TOURNAMENTS</span></div>
+      <div class="tn-hero">
+        <div class="tn-kicker">OFFICIAL LEAGUE · SEASON 0</div>
+        <h1>TOURNAMENTS</h1>
+        <p>1v1 GEM DUEL brackets. Official events are hosted from the admin panel with live drone broadcast — bracket matches never change ladder RR.</p>
+        <div class="tn-stats">
+          <div><b id="tn-official-count">—</b><span>OFFICIAL EVENTS</span></div>
+          <div><b>${loadTournament() ? 'ACTIVE' : 'NONE'}</b><span>YOUR BRACKET</span></div>
+          <div><b>1V1</b><span>FORMAT</span></div>
+          <div><b>DRONE</b><span>LIVE VIEW</span></div>
+        </div>
+      </div>
+      <div class="h-title" style="margin-top:20px">OFFICIAL <span>TOURNAMENTS</span></div>
       <div id="official-list" style="margin-bottom:18px"><p class="mut">Loading official tournaments…</p></div>
+      <div class="h-title">YOUR <span>BRACKET</span></div>
       <div id="tourney-local"></div>`;
     main.appendChild(wrap);
     void fbListOfficialTournaments().then((list) => {
+      const cnt = wrap.querySelector('#tn-official-count');
+      if (cnt) cnt.textContent = String(list.length);
       const el = wrap.querySelector('#official-list') as HTMLElement | null;
       if (!el) return;
       el.innerHTML = list.length
@@ -908,8 +972,10 @@ export class MenuApp {
           <div class="card"><div class="art" style="background:linear-gradient(135deg,#3a2b12,#14181e);color:#ffb03d;font-size:22px">${esc(t.name.slice(0, 14).toUpperCase())}</div>
           <div class="body2"><div class="rl">${esc(t.format)} · ${esc(t.status)}</div><div class="nm" style="font-size:17px">${esc(t.name)}</div>
           <p class="ds">Prize: <b style="color:#39d98a">${esc(t.prize || '—')}</b></p>
-          <p class="mut" style="font-size:12px">Date: ${esc(t.date || 'TBA')} · Official ARENA X tournament — registration via admin announcement.</p></div></div>`).join('')}</div>`
+          <p class="mut" style="font-size:12px">Date: ${esc(t.date || 'TBA')} · Official ARENA X tournament — registration via admin announcement.</p>
+          <button class="btn small" data-watch="${esc(t.id || '')}" style="margin-top:10px;width:100%">▶ WATCH · DRONE VIEW</button></div></div>`).join('')}</div>`
         : '<div class="panel"><p class="mut">No official tournaments announced yet. Create one from the admin panel.</p></div>';
+      el.querySelectorAll('[data-watch]').forEach((b) => b.addEventListener('click', () => { void this.watchTournamentDrone(); }));
     }).catch(() => undefined);
     main = wrap.querySelector('#tourney-local') as HTMLElement;
     const t = loadTournament();
@@ -1087,7 +1153,7 @@ export class MenuApp {
     });
     main.querySelector('#career-reset')?.addEventListener('click', () => {
       if (!window.confirm('Reset career data, rank and credits to defaults? This cannot be undone.')) return;
-      this.profile = { ...this.profile, rankRR: 0, wins: 0, losses: 0, kills: 0, deaths: 0, headshots: 0, matchesPlayed: 0, placementMatches: 0, credits: 250 };
+      this.profile = { ...this.profile, rankRR: 0, wins: 0, losses: 0, kills: 0, deaths: 0, headshots: 0, matchesPlayed: 0, placementMatches: 0, credits: 250, customRoomCards: 3 };
       this.career = { bestKillsInMatch: 0, bestHeadshotsInMatch: 0, objectivesActivated: 0, objectivesDefused: 0, breachesUsed: 0, totalPlaySeconds: 0, xcoreMatches: 0, eliminationKills: 0, highestRankRR: 0 };
       saveProfile(this.profile); saveCareer(this.career);
       try { localStorage.removeItem(HISTORY_KEY); } catch { /* ignore */ }
@@ -1099,8 +1165,23 @@ export class MenuApp {
   // ------------------------------------------------------------------ STORE
   private viewStore(main: HTMLElement): void {
     main.innerHTML = `
-      <div class="h-title">STORE <span>· COSMETICS ONLY</span></div>
-      <div class="banner" style="max-width:900px">ARENA X has <b>no pay-to-win</b>: every weapon shares identical stats for every player. The store sells viewmodel finishes earned with credits from playing. Credits balance: <b>${this.profile.credits} CR</b></div>
+      <div class="h-title">STORE <span>· COSMETICS + ROOM CARDS</span></div>
+      <div class="banner" style="max-width:900px">ARENA X has <b>no pay-to-win</b>: every weapon shares identical stats for every player. Credits balance: <b>${this.profile.credits} CR</b> · Room Cards: <b>${this.profile.customRoomCards ?? 3}</b></div>
+      <div class="h-title" style="margin-top:6px">ROOM <span>CARDS</span></div>
+      <p class="mut" style="margin-bottom:12px;max-width:820px">Creating a <b style="color:#fff">Custom Match</b> uses 1 room card. Your first 3 cards are free — after that, buy more here with credits earned from playing. Classic, Ranked and Practice never need a card.</p>
+      <div class="cardgrid" style="margin-bottom:18px">
+        <div class="card">
+          <div class="art" style="background:linear-gradient(135deg,#2b6ea833,#12161c);color:#4da3ff;font-size:24px">CARD ×1</div>
+          <div class="body2"><div class="nm" style="font-size:18px">Room Card</div><p class="ds">One custom-room creation. 200 CR.</p>
+          <button class="btn small" data-roomcard="1" ${this.profile.credits < 200 ? 'disabled' : ''}>BUY · 200 CR</button></div>
+        </div>
+        <div class="card">
+          <div class="art" style="background:linear-gradient(135deg,#ff7a1a33,#12161c);color:#ffb03d;font-size:24px">CARD ×3</div>
+          <div class="body2"><div class="nm" style="font-size:18px">Room Card Pack</div><p class="ds">Three custom-room creations — best value. 500 CR.</p>
+          <button class="btn small primary" data-roomcard="3" ${this.profile.credits < 500 ? 'disabled' : ''}>BUY PACK · 500 CR</button></div>
+        </div>
+      </div>
+      <div class="h-title">COSMETIC <span>FINISHES</span></div>
       <div class="cardgrid">
         ${COSMETICS.map((c) => {
           const owned = this.profile.ownedCosmetics.includes(c.id);
@@ -1117,6 +1198,16 @@ export class MenuApp {
         }).join('')}
       </div>
       <div class="panel" style="margin-top:16px;max-width:900px"><h3>EARN CREDITS</h3><p class="mut">Completing matches pays 60–120 CR plus 5 CR per elimination and 25 CR per objective action. Tournament championship pays 1,000 CR. There is nothing to buy with real money in this build.</p></div>`;
+    main.querySelectorAll('[data-roomcard]').forEach((b) => b.addEventListener('click', () => {
+      const qty = parseInt((b as HTMLElement).dataset.roomcard ?? '1', 10);
+      const price = qty === 3 ? 500 : 200;
+      if (this.profile.credits < price) { this.toast('Not enough credits — play matches to earn more'); return; }
+      this.profile.credits -= price;
+      this.profile.customRoomCards = (this.profile.customRoomCards ?? 3) + qty;
+      saveProfile(this.profile);
+      this.render();
+      this.toast(`Room Card ×${qty} purchased — balance ${this.profile.customRoomCards} cards`);
+    }));
     main.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => {
       const item = COSMETICS.find((c) => c.id === (b as HTMLElement).dataset.buy)!;
       if (this.profile.credits < item.price) { this.toast('Not enough credits — play matches to earn more'); return; }
@@ -1348,7 +1439,7 @@ export class MenuApp {
     window.setTimeout(() => el.remove(), 500);
   }
 
-  private launchGame(mode: MatchMode, custom?: Partial<{ roundsToWin: number; maxRounds: number; roundSeconds: number; detonationSeconds: number }>, network?: import('../game/net.js').NetClient, opts?: { ranked?: boolean }): void {
+  private launchGame(mode: MatchMode, custom?: Partial<{ roundsToWin: number; maxRounds: number; roundSeconds: number; detonationSeconds: number }>, network?: import('../game/net.js').NetClient, opts?: { ranked?: boolean; spectator?: boolean }): void {
     if (this.activeGame) return;
     const host = document.createElement('div');
     host.style.cssText = 'position:absolute;inset:0;z-index:50;background:#000';
@@ -1368,6 +1459,7 @@ export class MenuApp {
       custom,
       network,
       ranked: opts?.ranked,
+      spectator: opts?.spectator,
       onLoadProgress: (pct, label) => this.setLoadingProgress(loading, pct, label),
       onSettingsChanged: (s) => { this.settings = { ...s }; saveSettings(this.settings); },
       onMatchEnd: (r) => this.handleMatchEnd(r),

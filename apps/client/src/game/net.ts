@@ -31,6 +31,8 @@ export interface NetJoinOptions {
   map?: string;
   /** Mid-gem duel logic on the server (pickup/benefits/buzzer win). */
   gem?: boolean;
+  /** Drone spectator: view-only client, not counted as a player. */
+  spectator?: boolean;
 }
 
 const TOKEN_KEY = 'arena-x-recover-token';

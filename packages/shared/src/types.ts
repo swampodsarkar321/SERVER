@@ -171,4 +171,6 @@ export interface PlayerProfile {
   favoriteOperator: OperatorId;
   primaryWeapon: WeaponId;
   secondaryWeapon: WeaponId;
+  /** Custom-room creations left: first 3 free, then buy Room Cards in the Store. */
+  customRoomCards: number;
 }
