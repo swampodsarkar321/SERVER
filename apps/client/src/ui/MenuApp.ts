@@ -945,6 +945,7 @@ export class MenuApp {
   private viewTournaments(main: HTMLElement): void {
     // Official tournaments (admin-managed via Firebase) on top, local bracket below.
     const wrap = document.createElement('div');
+    main.innerHTML = ''; // clear previous view first (appending caused the old window to stay visible)
     wrap.innerHTML = `
       <div class="tn-hero">
         <div class="tn-kicker">OFFICIAL LEAGUE · SEASON 0</div>
