@@ -388,6 +388,8 @@ export class MenuApp {
   private renderView(): void {
     const main = this.root.querySelector('#maincol') as HTMLElement;
     if (!main) return;
+    // PLAY gets the full-screen lobby (rails hidden); other screens get the full shell.
+    this.root.querySelector('.screen')?.classList.toggle('is-play', this.view === 'play');
     switch (this.view) {
       case 'play': this.viewPlay(main); break;
       case 'operators': this.viewOperators(main); break;
@@ -404,49 +406,61 @@ export class MenuApp {
   private viewPlay(main: HTMLElement): void {
     const rank = rankForRR(this.profile.rankRR);
     main.innerHTML = `
-      <div class="valo-lobby">
-        <div class="valo-left">
-          <div class="valo-qlabel">QUEUE</div>
-          <button class="valo-qmode ${this.queueMode === 'ranked' ? 'on' : ''}" data-qmode="ranked">RANKED<small>real players · RR +/−</small></button>
-          <button class="valo-qmode ${this.queueMode === 'classic' ? 'on' : ''}" data-qmode="classic">CLASSIC<small>1v1 vs bot · no RR</small></button>
-          <button class="valo-qmode ${this.queueMode === 'practice' ? 'on' : ''}" data-qmode="practice">PRACTICE<small>range · free</small></button>
-          <div class="valo-partyrow"><span>FORMAT</span><b>1V1 · GEM DUEL</b></div>
-          <div class="valo-partyrow"><span>MAP</span><b>DUEL ARENA</b></div>
-          <div class="valo-partyrow"><span>OPPONENT</span><b>${this.queueMode === 'ranked' ? 'REAL PLAYER' : this.queueMode === 'classic' ? 'CPU BOT' : 'TARGETS'}</b></div>
-          <div class="valo-partyrow"><span>RANK CHANGE</span><b>${this.queueMode === 'ranked' ? 'RR +/−' : 'NONE'}</b></div>
+      <div class="valo-full">
+        <div class="valo-banner"><span class="valo-banner-side">SEASON 0</span><div class="valo-banner-mid"><b>JOIN THE DUEL</b><small>1V1 · GEM DUEL · DUEL ARENA</small></div><span class="valo-banner-side">BLACKSITE</span></div>
+        <div class="valo-stage">
+          <div class="valo-left">
+            <div class="valo-qlabel">QUEUE</div>
+            <div class="valo-modebig">${this.queueMode.toUpperCase()}</div>
+            <button class="valo-qmode ${this.queueMode === 'ranked' ? 'on' : ''}" data-qmode="ranked">RANKED<small>real players · RR +/−</small></button>
+            <button class="valo-qmode ${this.queueMode === 'classic' ? 'on' : ''}" data-qmode="classic">CLASSIC<small>1v1 vs bot · no RR</small></button>
+            <button class="valo-qmode ${this.queueMode === 'practice' ? 'on' : ''}" data-qmode="practice">PRACTICE<small>range · free</small></button>
+            <div class="valo-partyrow" style="margin-top:14px"><span>PARTY CODE</span><b>1V1-GEM</b></div>
+            <div class="valo-partyrow"><span>PARTY</span><b>${this.queueMode === 'ranked' ? 'REAL PLAYERS ONLY' : this.queueMode === 'classic' ? 'CPU OPPONENT' : 'SOLO'}</b></div>
+            <div class="valo-partyrow"><span>RANK CHANGE</span><b>${this.queueMode === 'ranked' ? 'RR +/−' : 'NONE'}</b></div>
+          </div>
+          <div class="valo-cards2">
+            <div class="valo-slot-empty"><span>+</span></div>
+            <div class="valo-agentwrap">
+              <div class="valo-agent2 you">
+                <div class="valo-agent-badge" style="color:${rank.color}">${rank.name.toUpperCase()} · ${this.profile.rankRR} RR</div>
+                <div class="valo-agent-art" style="background:linear-gradient(165deg, ${OPERATORS[this.profile.favoriteOperator].color}66, #10141a 72%)">
+                  <span>${OPERATORS[this.profile.favoriteOperator].callsign.slice(0, 3)}</span>
+                  <div class="valo-agent-ready">READY</div>
+                </div>
+                <div class="valo-nameplate you"><span>${esc(this.profile.username)}</span></div>
+                <div class="valo-agent-sub2">${OPERATORS[this.profile.favoriteOperator].callsign} · W ${this.profile.wins} · L ${this.profile.losses}</div>
+              </div>
+              <div class="valo-mic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></div>
+            </div>
+            <div class="valo-agentwrap">
+              <div class="valo-agent2 enemy ${this.queueMode === 'ranked' ? 'searching' : ''}">
+                <div class="valo-agent-badge">1V1</div>
+                <div class="valo-agent-art" style="background:linear-gradient(165deg, ${this.queueMode === 'classic' ? '#ff7a1a55' : '#2a323d'}, #10141a 72%)">
+                  <span>${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? '◎' : '?'}</span>
+                  <div class="valo-agent-ready">${this.queueMode === 'classic' ? 'READY · CPU' : this.queueMode === 'practice' ? 'RANGE LIVE' : 'SEARCHING…'}</div>
+                </div>
+                <div class="valo-nameplate enemy"><span>${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? 'TARGETS' : 'YOUR RIVAL'}</span></div>
+                <div class="valo-agent-sub2">${this.queueMode === 'ranked' ? 'Real player — no bots' : this.queueMode === 'classic' ? 'Sentinel bot · AR-01' : 'Dummies & timed course'}</div>
+              </div>
+              <div class="valo-mic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></div>
+            </div>
+            <div class="valo-slot-empty"><span>+</span></div>
+          </div>
+          <div class="valo-rail">
+            ${this.loadFriends().map((f) => `<div class="valo-friend" title="${esc(f.name)}"><span>${esc(f.name.slice(0, 2).toUpperCase())}</span><i class="pdot off"></i></div>`).join('')}
+          </div>
         </div>
-        <div class="valo-center">
-          <div class="valo-cards">
-            <div class="valo-agent you">
-              <div class="valo-agent-badge" style="color:${rank.color}">${rank.name.toUpperCase()} · ${this.profile.rankRR} RR</div>
-              <div class="valo-agent-art" style="background:linear-gradient(165deg, ${OPERATORS[this.profile.favoriteOperator].color}55, #10141a 70%)">
-                <span>${OPERATORS[this.profile.favoriteOperator].callsign.slice(0, 3)}</span>
-              </div>
-              <div class="valo-agent-body">
-                <div class="valo-agent-state">READY</div>
-                <div class="valo-agent-name">${esc(this.profile.username)}</div>
-                <div class="valo-agent-sub">${OPERATORS[this.profile.favoriteOperator].callsign} · W ${this.profile.wins} · L ${this.profile.losses}</div>
-              </div>
-            </div>
-            <div class="valo-agent enemy ${this.queueMode === 'ranked' ? 'searching' : ''}">
-              <div class="valo-agent-badge">1V1</div>
-              <div class="valo-agent-art" style="background:linear-gradient(165deg, ${this.queueMode === 'classic' ? '#ff7a1a55' : '#2a323d'}, #10141a 70%)">
-                <span>${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? '◎' : '?'}</span>
-              </div>
-              <div class="valo-agent-body">
-                <div class="valo-agent-state">${this.queueMode === 'classic' ? 'READY · CPU' : this.queueMode === 'practice' ? 'RANGE LIVE' : 'SEARCHING…'}</div>
-                <div class="valo-agent-name">${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? 'TARGETS' : 'YOUR RIVAL'}</div>
-                <div class="valo-agent-sub">${this.queueMode === 'ranked' ? 'Real player — no bots in ranked' : this.queueMode === 'classic' ? 'Sentinel bot · AR-01' : 'Dummies & timed course'}</div>
-              </div>
-            </div>
-          </div>
-          <div class="valo-bottom">
-            <button class="btn valo-side-btn" id="valo-practice">PRACTICE</button>
-            <button class="btn valo-start" id="valo-start">START</button>
-            <button class="btn valo-side-btn" id="valo-classic">CLASSIC</button>
-          </div>
-          <div class="valo-note" id="valo-note">${this.queueMode === 'ranked' ? 'RANKED — real players only · win/loss changes your RR' : this.queueMode === 'classic' ? 'CLASSIC — vs bot · rank RR will not change' : 'PRACTICE — free training · no rank impact'}</div>
-          <div class="valo-subs"><span data-sub="elimination">ELIMINATION DUEL</span> · <span data-sub="custom">CUSTOM SETTINGS</span> · <span data-sub="training">TRAINING GROUND</span></div>
+        <div class="valo-bottom2">
+          <button class="btn valo-side-btn" id="valo-practice">PRACTICE</button>
+          <button class="btn valo-start2" id="valo-start">START</button>
+          <button class="btn valo-side-btn" id="valo-classic">CLASSIC</button>
+        </div>
+        <div class="valo-note" id="valo-note">${this.queueMode === 'ranked' ? 'RANKED — real players only · win/loss changes your RR' : this.queueMode === 'classic' ? 'CLASSIC — vs bot · rank RR will not change' : 'PRACTICE — free training · no rank impact'}</div>
+        <div class="valo-subs"><span data-sub="elimination">ELIMINATION DUEL</span> · <span data-sub="custom">CUSTOM SETTINGS</span> · <span data-sub="training">TRAINING GROUND</span></div>
+        <div class="valo-chat">
+          <div id="valo-chat-log" class="valo-chat-log"></div>
+          <div class="valo-chat-row"><span>Party:</span><input id="valo-chat-input" placeholder="Type a message and press Enter…" maxlength="120" /></div>
         </div>
       </div>
       <p class="mut" style="margin-top:10px;font-size:12px">Tournaments have their own <b style="color:#ffb03d">TOURNAMENTS</b> section (left menu) — bracket matches never change ladder RR.</p>
@@ -473,6 +487,20 @@ export class MenuApp {
       if (mode === 'custom') this.showCustomSetup();
       else this.launchGame(mode as MatchMode);
     }));
+    const chatInput = main.querySelector('#valo-chat-input') as HTMLInputElement | null;
+    chatInput?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const v = chatInput.value.trim();
+      if (!v) return;
+      const log = main.querySelector('#valo-chat-log') as HTMLElement | null;
+      if (log) {
+        const line = document.createElement('div');
+        line.innerHTML = `<b>${esc(this.profile.username)}:</b> ${esc(v)}`;
+        log.appendChild(line);
+        log.scrollTop = log.scrollHeight;
+      }
+      chatInput.value = '';
+    });
   }
 
   private startSelectedQueue(): void {

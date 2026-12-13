@@ -329,3 +329,58 @@ canvas{display:block}
 .valo-subs span{text-decoration:underline;cursor:pointer}
 .valo-subs span:hover{color:var(--orange)}
 @media (max-width:1000px){.valo-lobby{grid-template-columns:1fr}.valo-agent{width:170px;height:280px}}
+
+/* ---------- full-screen Valorant-style PLAY lobby ---------- */
+.screen.is-play .navrail,.screen.is-play .sidecol{display:none}
+.screen.is-play .maincol{padding:0}
+.valo-full{position:relative;min-height:calc(100vh - 58px);display:flex;flex-direction:column;padding:16px 20px 0;overflow:hidden;
+  background:
+    radial-gradient(900px 480px at 50% -8%, rgba(255,70,85,.10), transparent 55%),
+    radial-gradient(700px 500px at 88% 108%, rgba(77,163,255,.10), transparent 60%),
+    linear-gradient(180deg,#101a26 0%,#0a1119 55%,#070b10 100%)}
+.valo-full::before{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(115deg,transparent 58%,rgba(255,255,255,.025) 59%,transparent 74%),
+  repeating-linear-gradient(90deg,transparent 0 120px,rgba(255,255,255,.018) 120px 121px)}
+.valo-banner{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;gap:18px;width:min(560px,92%);margin:2px auto 4px;
+  padding:8px 18px;background:linear-gradient(90deg,#1a2b3d,#31455c 45%,#8a4a2b 75%,#c66a2e);border:1px solid #3c4c61}
+.valo-banner-side{font-family:var(--mono);font-size:10px;letter-spacing:2px;color:#c8d4e2}
+.valo-banner-mid{text-align:center}
+.valo-banner-mid b{font-family:var(--font-d);font-size:19px;letter-spacing:3px;color:#ffb9c0}
+.valo-banner-mid small{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:2.5px;color:#e8f0f8}
+.valo-stage{position:relative;z-index:2;flex:1;display:grid;grid-template-columns:225px 1fr 58px;gap:14px;align-items:start;margin-top:16px;min-height:0}
+.valo-modebig{font-family:var(--font-d);font-size:34px;font-weight:700;letter-spacing:4px;color:#fff;margin:2px 0 8px}
+.valo-cards2{display:flex;gap:20px;justify-content:center;align-items:flex-start;padding-top:8px}
+.valo-slot-empty{width:190px;height:330px;border:1px solid #33404f;background:rgba(255,255,255,.015);display:grid;place-items:center;margin-top:10px}
+.valo-slot-empty span{color:#61708a;font-size:34px;font-family:var(--font-d)}
+.valo-agentwrap{position:relative;display:flex;flex-direction:column;align-items:center}
+.valo-agent2{width:210px;height:345px;position:relative;display:flex;flex-direction:column;background:#11161e;
+  clip-path:polygon(0 0,100% 0,100% 76%,50% 100%,0 76%)}
+.valo-agent2.enemy.searching{background:rgba(17,22,30,.6)}
+.valo-agent-art{flex:1;position:relative;display:grid;place-items:center}
+.valo-agent-art>span{font-family:var(--font-d);font-size:46px;font-weight:700;letter-spacing:4px;color:rgba(255,255,255,.92);text-shadow:0 4px 24px rgba(0,0,0,.65)}
+.valo-agent.enemy.searching .valo-agent-art>span{color:#5f6a75;font-size:68px}
+.valo-agent-ready{position:absolute;bottom:8px;left:0;right:0;text-align:center;font-family:var(--mono);font-size:10px;letter-spacing:3px;color:var(--green)}
+.valo-agent2.enemy.searching .valo-agent-ready{color:#ffb03d}
+.valo-nameplate{text-align:center;padding:6px 8px 3px;font-family:var(--font-d);font-size:17px;font-weight:700;letter-spacing:1.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.valo-nameplate.you{background:linear-gradient(180deg,#f2f5f8,#c3ccd6);color:#14181e}
+.valo-nameplate.enemy{background:linear-gradient(180deg,#e8c268,#b98f3e);color:#241a08}
+.valo-agent-sub2{text-align:center;font-family:var(--mono);font-size:9px;color:#8fa0b3;padding:3px 26px 42px;background:rgba(8,10,13,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.valo-mic{width:34px;height:34px;margin-top:-6px;transform:rotate(45deg);border:1px solid #3c4c61;background:#141b25;
+  display:grid;place-items:center;color:#9fb0c3;z-index:3}
+.valo-mic svg{transform:rotate(-45deg)}
+.valo-rail{display:flex;flex-direction:column;gap:9px;align-items:center;padding-top:34px}
+.valo-friend{width:46px;height:46px;border:1px solid var(--line2);background:#141b25;display:grid;place-items:center;position:relative;
+  font-family:var(--font-d);font-weight:700;font-size:15px;color:#c8d4e2}
+.valo-friend .pdot{position:absolute;right:-3px;bottom:-3px;border:2px solid #0b0e12}
+.valo-bottom2{position:relative;z-index:2;display:flex;gap:14px;align-items:center;justify-content:center;margin-top:20px}
+.valo-start2{background:linear-gradient(180deg,#ff5a68,#e8323f)!important;border:1px solid #ff4655!important;color:#fff!important;
+  font-family:var(--font-d);font-size:23px!important;font-weight:700;letter-spacing:5px;padding:15px 78px!important}
+.valo-start2:hover{background:linear-gradient(180deg,#ff7580,#ff4655)!important;box-shadow:0 10px 36px rgba(255,70,85,.45)}
+.valo-chat{position:relative;z-index:2;margin-top:auto;padding:10px 2px 12px;max-width:430px}
+.valo-chat-log{font-size:12px;color:#aebac9;min-height:20px;max-height:64px;overflow:hidden;margin-bottom:6px}
+.valo-chat-log b{color:#ffb03d}
+.valo-chat-row{display:flex;align-items:center;gap:9px;border-top:1px solid #223041;padding-top:8px;color:var(--faint);font-size:12px}
+.valo-chat-row input{flex:1;background:transparent;border:0;outline:none;color:#fff;font-size:13px;padding:4px 2px}
+.valo-chat-row input::placeholder{color:#4c5a6b}
+@media (max-width:1250px){.valo-slot-empty{display:none}}
+@media (max-width:900px){.valo-stage{grid-template-columns:1fr}.valo-rail{display:none}.valo-agent2{width:165px;height:290px}.valo-start2{padding:14px 44px!important}}
