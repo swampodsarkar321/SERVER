@@ -197,9 +197,9 @@ export function waypointById(id: string): WaypointNode {
 }
 
 /** Nearest waypoint to a world position (used by bots to enter the nav graph). */
-export function nearestWaypoint(x: number, z: number): WaypointNode {
-  let best = WAYPOINTS[0]; let bd = Infinity;
-  for (const w of WAYPOINTS) {
+export function nearestWaypoint(x: number, z: number, nodes: readonly WaypointNode[] = WAYPOINTS): WaypointNode {
+  let best = nodes[0]; let bd = Infinity;
+  for (const w of nodes) {
     const d = (w.x - x) * (w.x - x) + (w.z - z) * (w.z - z);
     if (d < bd) { bd = d; best = w; }
   }
@@ -207,10 +207,13 @@ export function nearestWaypoint(x: number, z: number): WaypointNode {
 }
 
 /** BFS path over the waypoint graph. `isDoorOpen` gates door edges so bots route around closed doors. */
-export function findPath(fromId: string, toId: string, isDoorOpen: (id: string) => boolean): string[] {
+export function findPath(
+  fromId: string, toId: string, isDoorOpen: (id: string) => boolean,
+  edges: readonly WaypointEdge[] = WAYPOINT_EDGES,
+): string[] {
   if (fromId === toId) return [fromId];
   const adj = new Map<string, string[]>();
-  for (const e of WAYPOINT_EDGES) {
+  for (const e of edges) {
     if (e.doorId && !isDoorOpen(e.doorId)) continue;
     if (!adj.has(e.a)) adj.set(e.a, []);
     if (!adj.has(e.b)) adj.set(e.b, []);

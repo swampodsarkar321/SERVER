@@ -6,3 +6,4 @@ export * from './mapConfig.js';
 export * from './match.js';
 export * from './protocol.js';
 export * from './physics.js';
+export * from './mapBundles.js';
