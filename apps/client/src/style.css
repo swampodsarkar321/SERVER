@@ -341,7 +341,8 @@ canvas{display:block}
 .valo-start2.searching{background:linear-gradient(180deg,#4a1620,#2c0d13)!important;border-color:#ff4655!important;color:#ffb3b9!important}
 
 /* ---------- full-screen Valorant-style PLAY lobby ---------- */
-.screen.is-play .navrail,.screen.is-play .sidecol{display:none}
+.screen.is-play .sidecol{display:none}
+.shell-topnav{background:rgba(9,12,16,.94);border-bottom:1px solid var(--line);padding:2px 12px 0;flex:0 0 auto}
 .screen.is-play .maincol{padding:0}
 .valo-full{position:relative;min-height:calc(100vh - 58px);display:flex;flex-direction:column;padding:16px 20px 0;overflow:hidden;
   background:
