@@ -329,6 +329,9 @@ canvas{display:block}
 .valo-subs span{text-decoration:underline;cursor:pointer}
 .valo-subs span:hover{color:var(--orange)}
 @media (max-width:1000px){.valo-lobby{grid-template-columns:1fr}.valo-agent{width:170px;height:280px}}
+.valo-agent-timer{position:absolute;bottom:34px;left:0;right:0;text-align:center;font-family:var(--mono);font-size:19px;font-weight:700;letter-spacing:2px;color:#ffb03d;text-shadow:0 2px 10px rgba(0,0,0,.8)}
+.valo-agent-art{position:relative}
+.valo-start2.searching{background:linear-gradient(180deg,#4a1620,#2c0d13)!important;border-color:#ff4655!important;color:#ffb3b9!important}
 
 /* ---------- full-screen Valorant-style PLAY lobby ---------- */
 .screen.is-play .navrail,.screen.is-play .sidecol{display:none}

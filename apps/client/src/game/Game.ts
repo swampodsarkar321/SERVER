@@ -764,9 +764,8 @@ export class Game {
     // Ranked matchmaking queue: while the server waits for 6 real players, show the
     // dedicated matchmaking window (slots + timer + player list). Hidden at match start.
     if (s.phase === 'waiting') {
+      // Searching happens in the PLAY lobby (rival card + timer) — no separate in-game screen.
       if (!this.queueSinceAt) this.queueSinceAt = performance.now();
-      const secs = Math.floor((performance.now() - this.queueSinceAt) / 1000);
-      this.updateMatchmaking(s.players, secs);
     } else {
       this.queueSinceAt = 0;
       this.mmOverlay?.classList.add('hidden');
@@ -920,8 +919,7 @@ export class Game {
           this.hud.toast(`Match found — ${count}/6 players! Get ready…`, true);
           this.audio.sensorPing();
         } else {
-          const secs = this.queueSinceAt ? Math.floor((performance.now() - this.queueSinceAt) / 1000) : 0;
-          this.updateMatchmaking(this.netSnapshot?.players ?? [], secs);
+          // Lobby already showed the search; in-game we only react to 'found'.
         }
         break;
       }

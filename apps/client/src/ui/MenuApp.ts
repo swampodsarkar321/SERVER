@@ -54,6 +54,11 @@ export class MenuApp {
   private toastTimer: number | undefined;
   /** Selected queue on the Valorant-style PLAY lobby (START button follows this). */
   private queueMode: 'ranked' | 'classic' | 'practice' = 'ranked';
+  // Lobby matchmaking session (search happens on the rival card, no separate screen).
+  private lobbyNet: import('../game/net.js').NetClient | null = null;
+  private lobbySearching = false;
+  private lobbyQueueSince = 0;
+  private lobbyTimerId: number | undefined;
   // Firebase cloud session (set at the username gate; null = local-only play)
   private cloudUser: string | null = null;
   private cloudEnabled = false;
@@ -310,7 +315,9 @@ export class MenuApp {
            <p class="mut" style="font-size:11px;margin-top:10px">Build 1.0 · Season 0<br>No pay-to-win. Ever.</p>
          </div>`;
     nav.querySelectorAll('.navbtn').forEach((b) => b.addEventListener('click', () => {
-      this.view = (b as HTMLElement).dataset.view as View;
+      const next = (b as HTMLElement).dataset.view as View;
+      if (next !== 'play' && this.lobbySearching) this.cancelLobbySearch(false);
+      this.view = next;
       this.renderNav(); this.renderView();
     }));
   }
@@ -438,10 +445,11 @@ export class MenuApp {
                 <div class="valo-agent-badge">1V1</div>
                 <div class="valo-agent-art" style="background:linear-gradient(165deg, ${this.queueMode === 'classic' ? '#ff7a1a55' : '#2a323d'}, #10141a 72%)">
                   <span>${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? '◎' : '?'}</span>
-                  <div class="valo-agent-ready">${this.queueMode === 'classic' ? 'READY · CPU' : this.queueMode === 'practice' ? 'RANGE LIVE' : 'SEARCHING…'}</div>
+                  <div class="valo-agent-ready" id="valo-rival-state">${this.queueMode === 'classic' ? 'READY · CPU' : this.queueMode === 'practice' ? 'RANGE LIVE' : 'SEARCHING…'}</div>
+                  <div class="valo-agent-timer hidden" id="valo-rival-timer">00:00</div>
                 </div>
                 <div class="valo-nameplate enemy"><span>${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? 'TARGETS' : 'YOUR RIVAL'}</span></div>
-                <div class="valo-agent-sub2">${this.queueMode === 'ranked' ? 'Real player — no bots' : this.queueMode === 'classic' ? 'Sentinel bot · AR-01' : 'Dummies & timed course'}</div>
+                <div class="valo-agent-sub2" id="valo-rival-sub">${this.queueMode === 'ranked' ? 'Real player — no bots' : this.queueMode === 'classic' ? 'Sentinel bot · AR-01' : 'Dummies & timed course'}</div>
               </div>
               <div class="valo-mic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></div>
             </div>
@@ -452,9 +460,7 @@ export class MenuApp {
           </div>
         </div>
         <div class="valo-bottom2">
-          <button class="btn valo-side-btn" id="valo-practice">PRACTICE</button>
           <button class="btn valo-start2" id="valo-start">START</button>
-          <button class="btn valo-side-btn" id="valo-classic">CLASSIC</button>
         </div>
         <div class="valo-note" id="valo-note">${this.queueMode === 'ranked' ? 'RANKED — real players only · win/loss changes your RR' : this.queueMode === 'classic' ? 'CLASSIC — vs bot · rank RR will not change' : 'PRACTICE — free training · no rank impact'}</div>
         <div class="valo-subs"><span data-sub="elimination">ELIMINATION DUEL</span> · <span data-sub="custom">CUSTOM SETTINGS</span> · <span data-sub="training">TRAINING GROUND</span></div>
@@ -476,6 +482,7 @@ export class MenuApp {
         Use <b>power terminals</b> to move spawn doors and lane barriers. Breach panels can be blown by the Breacher — loudly. Everything is validated by one shared ruleset; in online play the server is the referee.</p>
       </div>`;
     main.querySelectorAll('[data-qmode]').forEach((b) => b.addEventListener('click', () => {
+      if (this.lobbySearching) this.cancelLobbySearch(false);
       this.queueMode = (b as HTMLElement).dataset.qmode as 'ranked' | 'classic' | 'practice';
       this.renderView();
     }));
@@ -504,9 +511,125 @@ export class MenuApp {
   }
 
   private startSelectedQueue(): void {
-    if (this.queueMode === 'ranked') this.quickMatch(); // online queue, real players only
+    if (this.queueMode === 'ranked') void this.startRankedLobbySearch(); // search happens on the lobby rival card
     else if (this.queueMode === 'classic') this.launchGame('xcore', undefined, undefined, { ranked: false });
     else this.launchGame('practice');
+  }
+
+  // ---- Lobby matchmaking: START searches on the rival card (timer counts up), no separate screen ----
+  private setLobbyRival(stateText?: string, subText?: string): void {
+    const st = this.root.querySelector('#valo-rival-state');
+    if (st && stateText) st.textContent = stateText;
+    const sub = this.root.querySelector('#valo-rival-sub');
+    if (sub && subText) sub.textContent = subText;
+  }
+
+  private startLobbyTimer(): void {
+    this.stopLobbyTimer();
+    this.lobbyQueueSince = performance.now();
+    const timerEl = this.root.querySelector('#valo-rival-timer') as HTMLElement | null;
+    timerEl?.classList.remove('hidden');
+    this.lobbyTimerId = window.setInterval(() => {
+      const el = this.root.querySelector('#valo-rival-timer') as HTMLElement | null;
+      if (!el) return;
+      const secs = Math.floor((performance.now() - this.lobbyQueueSince) / 1000);
+      el.textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+    }, 250);
+  }
+
+  private stopLobbyTimer(): void {
+    if (this.lobbyTimerId) { window.clearInterval(this.lobbyTimerId); this.lobbyTimerId = undefined; }
+    this.root.querySelector('#valo-rival-timer')?.classList.add('hidden');
+  }
+
+  private cancelLobbySearch(rerender = true): void {
+    const wasSearching = this.lobbySearching;
+    this.lobbySearching = false;
+    this.stopLobbyTimer();
+    const net = this.lobbyNet;
+    this.lobbyNet = null;
+    net?.abort();
+    if (!wasSearching) return;
+    const btn = this.root.querySelector('#valo-start') as HTMLElement | null;
+    if (btn) { btn.textContent = 'START'; btn.classList.remove('searching'); }
+    if (rerender && this.view === 'play') this.renderView();
+  }
+
+  private onLobbyMatchFound(net: import('../game/net.js').NetClient): void {
+    if (!this.lobbySearching) return;
+    this.lobbySearching = false;
+    this.stopLobbyTimer();
+    this.lobbyNet = null; // ownership transfers to the Game
+    const btn = this.root.querySelector('#valo-start') as HTMLElement | null;
+    if (btn) { btn.textContent = 'MATCH FOUND!'; btn.classList.remove('searching'); }
+    this.setLobbyRival('FOUND!', 'Starting match…');
+    this.toast('Match found — 1v1 GEM DUEL starting!');
+    window.setTimeout(() => this.launchGame('online', undefined, net), 900);
+  }
+
+  /** Ranked search runs in the lobby itself: rival card shows SEARCHING + counting timer until found. */
+  private async startRankedLobbySearch(): Promise<void> {
+    if (this.lobbySearching) { this.cancelLobbySearch(); return; }
+    this.lobbySearching = true;
+    const startBtn = this.root.querySelector('#valo-start') as HTMLElement | null;
+    if (startBtn) { startBtn.textContent = 'CANCEL SEARCH'; startBtn.classList.add('searching'); }
+    this.setLobbyRival('CONNECTING…', 'Waking server…');
+    this.startLobbyTimer();
+    let net: import('../game/net.js').NetClient | null = null;
+    try {
+      const { NetClient } = await import('../game/net.js');
+      net = new NetClient(GAME_WS);
+      this.lobbyNet = net;
+      net.onStatus = (status, message) => {
+        if (!this.lobbySearching) return;
+        if (status === 'waking') this.setLobbyRival('WAKING SERVER…', message);
+        else if (status === 'connecting') this.setLobbyRival('CONNECTING…', message);
+        else if (status === 'connected') {
+          this.gameServerOnline = true;
+          this.renderTopStatus();
+          this.setLobbyRival('SEARCHING…', 'Waiting for a real opponent — 1/2');
+        } else if (status === 'failed') {
+          this.lobbySearching = false;
+          this.stopLobbyTimer();
+          this.lobbyNet = null;
+          if (startBtn) { startBtn.textContent = 'START'; startBtn.classList.remove('searching'); }
+          this.setLobbyRival('OFFLINE', 'Server unreachable — try again');
+          this.toast('Game server unreachable — check the connection and try again.');
+        }
+      };
+      net.onEvent = (type, data) => {
+        if (!this.lobbySearching) return;
+        const q = data as { count?: number; needed?: number; state?: string };
+        if (type === 'queue' && q.state === 'found') this.onLobbyMatchFound(net!);
+        else if (type === 'queue') this.setLobbyRival('SEARCHING…', `${q.count ?? 1}/${q.needed ?? 2} real players found`);
+      };
+      net.onSnapshot = (snap) => {
+        if (!this.lobbySearching) return;
+        const s = snap as { phase?: string; queue?: { count: number; needed: number; state: string }; players?: unknown[] };
+        if (s?.queue) this.setLobbyRival(s.queue.state === 'found' ? 'FOUND!' : 'SEARCHING…', `${s.queue.count}/${s.queue.needed} real players found`);
+        if (s?.phase && s.phase !== 'waiting') this.onLobbyMatchFound(net!);
+      };
+      await net.connect({
+        name: this.profile.username,
+        primary: this.profile.primaryWeapon,
+        secondary: this.profile.secondaryWeapon,
+        operator: this.profile.favoriteOperator,
+        placement: this.profile.placementMatches < 5,
+        ranked: true,
+        map: 'duel',
+        gem: true,
+      });
+    } catch (e) {
+      console.warn('[lobby-search] connect failed:', e);
+      if (this.lobbySearching) {
+        this.lobbySearching = false;
+        this.stopLobbyTimer();
+        this.lobbyNet = null;
+        if (startBtn) { startBtn.textContent = 'START'; startBtn.classList.remove('searching'); }
+        this.setLobbyRival('OFFLINE', 'Server unreachable — try again');
+        this.toast('Could not connect to the game server.');
+      }
+    }
   }
 
   /**
@@ -764,7 +887,13 @@ export class MenuApp {
         <h3>MATCH HISTORY</h3>
         ${this.loadHistory().slice(0, 8).map((h) => `<div class="feedrow"><span class="tag ${h.won ? 'green' : 'orange'}">${h.won ? 'WIN' : 'LOSS'}</span><span style="flex:1">${esc(h.mode)} · ${esc(h.score)}</span><span style="font-family:monospace;font-size:11px;color:#9aa3ad">${esc(h.kd)}${h.rrDelta !== undefined ? ` · ${h.rrDelta >= 0 ? '+' : ''}${h.rrDelta} RR` : ''}</span><span style="color:#5f6a75;font-size:11px">${esc(h.date)}</span></div>`).join('') || '<p class="mut">No matches recorded yet.</p>'}
       </div>`;
-    main.querySelector('#ranked-play')?.addEventListener('click', () => this.quickMatch());
+    main.querySelector('#ranked-play')?.addEventListener('click', () => {
+      this.view = 'play';
+      this.queueMode = 'ranked';
+      this.renderNav();
+      this.renderView();
+      window.setTimeout(() => { void this.startRankedLobbySearch(); }, 80);
+    });
   }
 
   // ------------------------------------------------------------------ TOURNAMENTS
