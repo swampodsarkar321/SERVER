@@ -52,6 +52,8 @@ export class MenuApp {
   private gameHost: HTMLDivElement | null = null;
   private pendingTournament = false;
   private toastTimer: number | undefined;
+  /** Selected queue on the Valorant-style PLAY lobby (START button follows this). */
+  private queueMode: 'ranked' | 'classic' | 'practice' = 'ranked';
   // Firebase cloud session (set at the username gate; null = local-only play)
   private cloudUser: string | null = null;
   private cloudEnabled = false;
@@ -402,46 +404,50 @@ export class MenuApp {
   private viewPlay(main: HTMLElement): void {
     const rank = rankForRR(this.profile.rankRR);
     main.innerHTML = `
-      <div class="hero valo-hero">
-        <div class="valo-main">
-          <div class="kicker">SEASON 0 · BLACKSITE PROTOCOL</div>
-          <h1>READY TO <em>DEPLOY?</em></h1>
-          <p>3v3 tactical competition on BLACKSITE. Ranked queues with real players only — no bot fill. Classic is bots-only with no rank change.</p>
-          <div class="row">
-            <button class="btn valo-play" id="hero-ranked">▶ PLAY RANKED</button>
-            <button class="btn" id="hero-classic">CLASSIC MATCH</button>
-            <button class="btn ghost" id="hero-practice">PRACTICE</button>
+      <div class="valo-lobby">
+        <div class="valo-left">
+          <div class="valo-qlabel">QUEUE</div>
+          <button class="valo-qmode ${this.queueMode === 'ranked' ? 'on' : ''}" data-qmode="ranked">RANKED<small>real players · RR +/−</small></button>
+          <button class="valo-qmode ${this.queueMode === 'classic' ? 'on' : ''}" data-qmode="classic">CLASSIC<small>1v1 vs bot · no RR</small></button>
+          <button class="valo-qmode ${this.queueMode === 'practice' ? 'on' : ''}" data-qmode="practice">PRACTICE<small>range · free</small></button>
+          <div class="valo-partyrow"><span>FORMAT</span><b>1V1 · GEM DUEL</b></div>
+          <div class="valo-partyrow"><span>MAP</span><b>DUEL ARENA</b></div>
+          <div class="valo-partyrow"><span>OPPONENT</span><b>${this.queueMode === 'ranked' ? 'REAL PLAYER' : this.queueMode === 'classic' ? 'CPU BOT' : 'TARGETS'}</b></div>
+          <div class="valo-partyrow"><span>RANK CHANGE</span><b>${this.queueMode === 'ranked' ? 'RR +/−' : 'NONE'}</b></div>
+        </div>
+        <div class="valo-center">
+          <div class="valo-cards">
+            <div class="valo-agent you">
+              <div class="valo-agent-badge" style="color:${rank.color}">${rank.name.toUpperCase()} · ${this.profile.rankRR} RR</div>
+              <div class="valo-agent-art" style="background:linear-gradient(165deg, ${OPERATORS[this.profile.favoriteOperator].color}55, #10141a 70%)">
+                <span>${OPERATORS[this.profile.favoriteOperator].callsign.slice(0, 3)}</span>
+              </div>
+              <div class="valo-agent-body">
+                <div class="valo-agent-state">READY</div>
+                <div class="valo-agent-name">${esc(this.profile.username)}</div>
+                <div class="valo-agent-sub">${OPERATORS[this.profile.favoriteOperator].callsign} · W ${this.profile.wins} · L ${this.profile.losses}</div>
+              </div>
+            </div>
+            <div class="valo-agent enemy ${this.queueMode === 'ranked' ? 'searching' : ''}">
+              <div class="valo-agent-badge">1V1</div>
+              <div class="valo-agent-art" style="background:linear-gradient(165deg, ${this.queueMode === 'classic' ? '#ff7a1a55' : '#2a323d'}, #10141a 70%)">
+                <span>${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? '◎' : '?'}</span>
+              </div>
+              <div class="valo-agent-body">
+                <div class="valo-agent-state">${this.queueMode === 'classic' ? 'READY · CPU' : this.queueMode === 'practice' ? 'RANGE LIVE' : 'SEARCHING…'}</div>
+                <div class="valo-agent-name">${this.queueMode === 'classic' ? 'PYKE' : this.queueMode === 'practice' ? 'TARGETS' : 'YOUR RIVAL'}</div>
+                <div class="valo-agent-sub">${this.queueMode === 'ranked' ? 'Real player — no bots in ranked' : this.queueMode === 'classic' ? 'Sentinel bot · AR-01' : 'Dummies & timed course'}</div>
+              </div>
+            </div>
           </div>
-          <div class="valo-note">RANKED = real players only · CLASSIC = bots, no RR · PRACTICE = free training</div>
+          <div class="valo-bottom">
+            <button class="btn valo-side-btn" id="valo-practice">PRACTICE</button>
+            <button class="btn valo-start" id="valo-start">START</button>
+            <button class="btn valo-side-btn" id="valo-classic">CLASSIC</button>
+          </div>
+          <div class="valo-note" id="valo-note">${this.queueMode === 'ranked' ? 'RANKED — real players only · win/loss changes your RR' : this.queueMode === 'classic' ? 'CLASSIC — vs bot · rank RR will not change' : 'PRACTICE — free training · no rank impact'}</div>
+          <div class="valo-subs"><span data-sub="elimination">ELIMINATION DUEL</span> · <span data-sub="custom">CUSTOM SETTINGS</span> · <span data-sub="training">TRAINING GROUND</span></div>
         </div>
-        <div class="valo-card">
-          <div class="valo-card-op">${OPERATORS[this.profile.favoriteOperator].callsign.slice(0, 3)}</div>
-          <div class="valo-card-name">${OPERATORS[this.profile.favoriteOperator].callsign}</div>
-          <div class="valo-card-role">${OPERATORS[this.profile.favoriteOperator].role}</div>
-          <div class="valo-card-rank" style="color:${rank.color}">◆ ${rank.name.toUpperCase()} · ${this.profile.rankRR} RR</div>
-          <div class="valo-card-wl">${esc(this.profile.username)} · W ${this.profile.wins} · L ${this.profile.losses}</div>
-        </div>
-      </div>
-      <div class="h-title" style="margin-top:20px">SELECT <span>MODE</span> · 3 MODES</div>
-      <div class="grid3">
-        <button class="modetile" data-mode="practice">
-          <div style="display:flex;justify-content:space-between;align-items:start"><span class="t">PRACTICE</span><span class="tag">NO RANK</span></div>
-          <div class="d">Range dummies, recoil drills and weapon testing. Zero stakes — just reps. Free training, not a full match.</div>
-          <div class="go">ENTER RANGE →</div>
-          <div style="margin-top:8px;font-size:11.5px;color:#5f6a75"><span data-submode="training" style="text-decoration:underline;cursor:pointer">Training Ground (timed course) →</span></div>
-        </button>
-        <button class="modetile" data-mode="classic">
-          <div style="display:flex;justify-content:space-between;align-items:start"><span class="t">CLASSIC MATCH</span><span class="tag blue">NO RANK CHANGE</span></div>
-          <div class="d">1v1 GEM DUEL vs AI on the compact DUEL map — take the mid gem (+speed/damage/armor), hold it to the buzzer. Win/loss recorded, <b>rank RR will not change</b>.</div>
-          <div class="go">PLAY CLASSIC →</div>
-          <div style="margin-top:8px;font-size:11.5px;color:#5f6a75"><span data-submode="elimination" style="text-decoration:underline;cursor:pointer">Elimination →</span> · <span data-submode="custom" style="text-decoration:underline;cursor:pointer">Custom settings →</span></div>
-        </button>
-        <button class="modetile" data-mode="ranked" style="border-color:#6b3a17">
-          <div style="display:flex;justify-content:space-between;align-items:start"><span class="t">RANKED MATCH</span><span class="tag orange">RR +/−</span></div>
-          <div class="d">1v1 online ladder vs real players only. Placement (5 matches) — <b>wins add RR, losses deduct RR</b>. This is the only mode that changes your rank.</div>
-          <div class="go">PLAY RANKED →</div>
-          <div style="margin-top:8px;font-size:11.5px;color:#5f6a75"><span data-submode="quick" style="text-decoration:underline;cursor:pointer">Ranked Online (Quick Match) →</span></div>
-        </button>
       </div>
       <p class="mut" style="margin-top:10px;font-size:12px">Tournaments have their own <b style="color:#ffb03d">TOURNAMENTS</b> section (left menu) — bracket matches never change ladder RR.</p>
       <div class="statgrid">
@@ -452,22 +458,27 @@ export class MenuApp {
       </div>
       <div class="panel" style="margin-top:14px">
         <h3>BLACKSITE INTEL</h3>
-        <p class="mut">72m × 64m underground facility · Three lanes (North / Reactor Hall / South) · Objectives <b>Alpha</b> (north-east) and <b>Bravo</b> (south-east).
-        Use <b>power terminals</b> to move security doors, raise lane barriers and cut/restore facility lights (sensors need power).
-        Breach panels can be blown by the Breacher — loudly. Everything is validated by one shared ruleset; in online play the server is the referee.</p>
+        <p class="mut">DUEL arena (36×32m) for 1v1 modes · full BLACKSITE (72×64m) for Practice/Training. The <b style="color:#67e8f9">mid GEM</b> decides rounds: take it for +speed/+damage/+armor and hold it to the buzzer.
+        Use <b>power terminals</b> to move spawn doors and lane barriers. Breach panels can be blown by the Breacher — loudly. Everything is validated by one shared ruleset; in online play the server is the referee.</p>
       </div>`;
-    main.querySelector('#hero-ranked')?.addEventListener('click', () => this.quickMatch());
-    main.querySelector('#hero-classic')?.addEventListener('click', () => this.launchGame('xcore', undefined, undefined, { ranked: false }));
-    main.querySelector('#hero-practice')?.addEventListener('click', () => this.launchGame('practice'));
-    main.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', (e) => {
-      const sub = (e.target as HTMLElement).closest('[data-submode]') as HTMLElement | null;
-      const mode = sub?.dataset.submode ?? (b as HTMLElement).dataset.mode as string;
-      if (mode === 'quick') this.quickMatch();
-      else if (mode === 'custom') this.showCustomSetup();
-      else if (mode === 'classic') this.launchGame('xcore', undefined, undefined, { ranked: false });
-      else if (mode === 'ranked') this.quickMatch(); // ranked = online queue, real players only
+    main.querySelectorAll('[data-qmode]').forEach((b) => b.addEventListener('click', () => {
+      this.queueMode = (b as HTMLElement).dataset.qmode as 'ranked' | 'classic' | 'practice';
+      this.renderView();
+    }));
+    main.querySelector('#valo-start')?.addEventListener('click', () => this.startSelectedQueue());
+    main.querySelector('#valo-practice')?.addEventListener('click', () => this.launchGame('practice'));
+    main.querySelector('#valo-classic')?.addEventListener('click', () => this.launchGame('xcore', undefined, undefined, { ranked: false }));
+    main.querySelectorAll('[data-sub]').forEach((b) => b.addEventListener('click', () => {
+      const mode = (b as HTMLElement).dataset.sub as string;
+      if (mode === 'custom') this.showCustomSetup();
       else this.launchGame(mode as MatchMode);
     }));
+  }
+
+  private startSelectedQueue(): void {
+    if (this.queueMode === 'ranked') this.quickMatch(); // online queue, real players only
+    else if (this.queueMode === 'classic') this.launchGame('xcore', undefined, undefined, { ranked: false });
+    else this.launchGame('practice');
   }
 
   /**

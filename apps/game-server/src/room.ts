@@ -726,6 +726,7 @@ export class XCoreRoom extends Room {
       timer: +timer.toFixed(1),
       match: { round: this.match.round, atkScore: this.match.atkScore, defScore: this.match.defScore, inOvertime: this.match.inOvertime, winner: this.match.winner },
       plantedSite: this.plantedSite,
+      queue: { count: this.players.size, needed: this.queueNeeded, state: this.started ? 'found' : 'searching', ranked: this.rankedQueue },
       gem: { x: this.gemX, z: this.gemZ, carrierId: this.gemCarrierId, mode: this.gemMode },
       players,
       barriers: this.barriers.map((b) => ({ id: b.id, x: b.x, z: b.z, w: b.w, d: b.d, hp: Math.max(0, Math.round(b.hp)), team: b.team })),

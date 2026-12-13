@@ -17,10 +17,14 @@ async function main(): Promise<void> {
   const queueEvents: { count: number; needed: number; state: string; ranked: boolean }[] = [];
   room.onMessage('queue', (q) => queueEvents.push(q));
   let lastPhase = '';
-  room.onMessage('snapshot', (s: { phase: string }) => { lastPhase = s.phase; });
+  let lastSnapQueue: { count: number; needed: number; state: string; ranked: boolean } | null = null;
+  room.onMessage('snapshot', (s: { phase: string; queue?: { count: number; needed: number; state: string; ranked: boolean } }) => {
+    lastPhase = s.phase;
+    if (s.queue) lastSnapQueue = s.queue;
+  });
   await sleep(3500);
-  console.log('queue events (solo):', JSON.stringify(queueEvents), 'phase:', lastPhase);
-  const solo = queueEvents[queueEvents.length - 1];
+  console.log('queue events (solo):', JSON.stringify(queueEvents), 'snapshot queue:', JSON.stringify(lastSnapQueue), 'phase:', lastPhase);
+  const solo = lastSnapQueue ?? queueEvents[queueEvents.length - 1];
   if (!solo || solo.state !== 'searching' || solo.count !== 1 || solo.needed !== 2 || solo.ranked !== true) {
     throw new Error(`Unexpected solo queue state: ${JSON.stringify(solo)}`);
   }

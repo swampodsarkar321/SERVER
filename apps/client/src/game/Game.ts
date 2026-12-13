@@ -75,6 +75,7 @@ interface NetPlayerSnap { id: string; name: string; side: TeamSide; x: number; y
 interface NetSnapshotLike {
   phase: string; timer: number; plantedSite: string | null;
   gem?: { x: number; z: number; carrierId: string | null; mode: boolean };
+  queue?: { count: number; needed: number; state: string; ranked: boolean };
   match: { round: number; atkScore: number; defScore: number; inOvertime: boolean; winner: TeamSide | null };
   players: NetPlayerSnap[];
   barriers?: { id: string; x: number; z: number; w: number; d: number; hp: number; team: TeamSide }[];
@@ -725,6 +726,7 @@ export class Game {
         this.rebuildFrameColliders();
       }
     }
+    if (s.queue && Number(s.queue.needed) > 0) this.queueNeeded = Number(s.queue.needed);
     if (s.gem) {
       this.gemPosNow = { x: Number(s.gem.x ?? 0), z: Number(s.gem.z ?? 0) };
       this.gemCarrierId = s.gem.carrierId ? (s.gem.carrierId === this.net?.sessionId ? 'player' : String(s.gem.carrierId)) : null;
